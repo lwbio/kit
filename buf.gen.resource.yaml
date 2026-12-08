@@ -1,0 +1,6 @@
+version: v2
+plugins:
+  - local: ["go", "run", "./resourcename/cmd/protoc-gen-go-resourcename"]
+    out: .
+    strategy: all
+    opt: paths=source_relative

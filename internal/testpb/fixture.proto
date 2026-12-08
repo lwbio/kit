@@ -1,0 +1,267 @@
+syntax = "proto3";
+
+package kit.testing.v1;
+
+import "aip/list.proto";
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/field_info.proto";
+import "google/api/resource.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "pubsub/pubsub.proto";
+import "validate/validate.proto";
+
+option go_package = "github.com/lwbio/kit/internal/testpb;testpb";
+option (google.api.resource_definition) = {
+  type: "testing.kit.lwbio.com/Project"
+  pattern: "projects/{project}"
+  singular: "project"
+  plural: "projects"
+};
+
+message Item {
+  option (google.api.resource) = {
+    type: "testing.kit.lwbio.com/Item"
+    pattern: "projects/{project}/items/{item}"
+    singular: "item"
+    plural: "items"
+  };
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+
+    ACTIVE = 1;
+
+    DELETED = 2;
+  }
+
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  string title = 2 [
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).string.max_len = 20
+  ];
+
+  string content = 3 [
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).string.max_len = 200
+  ];
+
+  bool completed = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  google.protobuf.Timestamp create_time = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  google.protobuf.Timestamp update_time = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  State state = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+message CreateItemRequest {
+  string parent = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "testing.kit.lwbio.com/Project",
+    (buf.validate.field).string.pattern = "^projects/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+  ];
+
+  Item item = 1 [(google.api.field_behavior) = REQUIRED];
+
+  string request_id = 2 [
+    (google.api.field_info).format = UUID4,
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetItemRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "testing.kit.lwbio.com/Item"
+  ];
+}
+
+message ListItemsRequest {
+  string parent = 5 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "testing.kit.lwbio.com/Project",
+    (buf.validate.field).string.pattern = "^projects/(-|[a-z]([a-z0-9-]{0,61}[a-z0-9])?)$"
+  ];
+
+  int32 page_size = 1 [
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).int32.gte = 0
+  ];
+
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  string filter = 3 [
+    (google.api.field_behavior) = OPTIONAL,
+    (aip.v1.filtering) = {
+      resource: "kit.testing.v1.Item"
+      fields: [
+        "title",
+        "content",
+        "completed",
+        "create_time",
+        "update_time"
+      ]
+    }
+  ];
+
+  string order_by = 4 [
+    (google.api.field_behavior) = OPTIONAL,
+    (aip.v1.ordering) = {
+      resource: "kit.testing.v1.Item"
+      fields: [
+        "title",
+        "create_time",
+        "update_time"
+      ]
+    }
+  ];
+}
+
+message UpdateItemRequest {
+  Item item = 1 [(google.api.field_behavior) = REQUIRED];
+
+  google.protobuf.FieldMask update_mask = 2 [
+    (google.api.field_behavior) = OPTIONAL,
+    (validate.v1.fieldmask) = {
+      object: "item"
+      rules: [
+        "title",
+        "content",
+        "completed"
+      ]
+    }
+  ];
+
+  string request_id = 3 [
+    (google.api.field_info).format = UUID4,
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message DeleteItemRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "testing.kit.lwbio.com/Item"
+  ];
+
+  string request_id = 2 [
+    (google.api.field_info).format = UUID4,
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message WatchItemsRequest {
+  string parent = 5 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "testing.kit.lwbio.com/Project",
+    (buf.validate.field).string.pattern = "^projects/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+  ];
+
+  int32 page_size = 1 [
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).int32.gte = 0
+  ];
+
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  string filter = 3 [
+    (google.api.field_behavior) = OPTIONAL,
+    (aip.v1.filtering) = {
+      resource: "kit.testing.v1.Item"
+      fields: [
+        "title",
+        "content",
+        "completed",
+        "create_time",
+        "update_time"
+      ]
+    }
+  ];
+
+  string order_by = 4 [
+    (google.api.field_behavior) = OPTIONAL,
+    (aip.v1.ordering) = {
+      resource: "kit.testing.v1.Item"
+      fields: [
+        "title",
+        "create_time",
+        "update_time"
+      ]
+    }
+  ];
+}
+
+message SyncItemsRequest {
+  string parent = 6 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "testing.kit.lwbio.com/Project",
+    (buf.validate.field).string.pattern = "^projects/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE
+  ];
+
+  string action = 1 [(google.api.field_behavior) = REQUIRED];
+
+  Item item = 2 [
+    (google.api.field_behavior) = OPTIONAL,
+    (validate.v1.delegated) = true
+  ];
+
+  string name = 3 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "testing.kit.lwbio.com/Item"
+  ];
+
+  google.protobuf.FieldMask update_mask = 4 [
+    (google.api.field_behavior) = OPTIONAL,
+    (validate.v1.delegated) = true
+  ];
+
+  string request_id = 5 [
+    (google.api.field_info).format = UUID4,
+    (google.api.field_behavior) = OPTIONAL,
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message ItemCreatedEvent {
+  string id = 1;
+
+  google.protobuf.Timestamp event_time = 2;
+
+  Item item = 3;
+}
+
+message ItemDeletedEvent {
+  string id = 1;
+
+  google.protobuf.Timestamp event_time = 2;
+
+  Item before = 3;
+}
+
+enum Event {
+  EVENT_UNSPECIFIED = 0;
+  EVENT_ITEM_CREATED = 1 [(pubsub.v1.event_message) = "kit.testing.v1.ItemCreatedEvent"];
+  EVENT_ITEM_DELETED = 3 [(pubsub.v1.event_message) = "kit.testing.v1.ItemDeletedEvent"];
+}
+
+service ItemService {
+  rpc CreateItem(CreateItemRequest) returns (Item);
+  rpc UpdateItem(UpdateItemRequest) returns (Item);
+  rpc DeleteItem(DeleteItemRequest) returns (google.protobuf.Empty);
+  rpc GetItem(GetItemRequest) returns (Item);
+  rpc ListItems(ListItemsRequest) returns (Item);
+  rpc WatchItems(WatchItemsRequest) returns (stream Item);
+  rpc SyncItems(stream SyncItemsRequest) returns (stream Item);
+}
