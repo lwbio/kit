@@ -77,9 +77,11 @@ func Decode(d amqp.Delivery) (Message, error) {
 	return m, m.Validate()
 }
 
-func Queue(namespace, kind, identity string) string {
-	sum := sha256.Sum256([]byte(identity))
-	return namespace + ".pubsub.v1." + kind + "." + hex.EncodeToString(sum[:16])
+// Queue hashes a length-prefixed event/identity pair to bound AMQP name length
+// and keep different event/subscription boundaries unambiguous.
+func Queue(namespace, event, identity string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(event), event, identity)))
+	return resourcePrefix(namespace) + "queue." + hex.EncodeToString(sum[:16])
 }
 
 // MatchTopic uses RabbitMQ's dot-separated * (one word) and # (zero or more).
@@ -110,3 +112,14 @@ const (
 	DeadSubscriptionHeader = "pubsub-dead-subscription"
 	DeadCodeHeader         = "pubsub-dead-error-code"
 )
+
+func resourcePrefix(namespace string) string {
+	if namespace == "" {
+		return "pubsub.v1."
+	}
+	return namespace + ".pubsub.v1."
+}
+
+func Exchange(namespace, event string) string {
+	return resourcePrefix(namespace) + "event." + event
+}

@@ -15,7 +15,8 @@ var errConsumerStopped = errors.New("pubsub: consumer stopped")
 // Each subscription owns a recoverable consume channel. Publishing ambiguity
 // still invalidates the transport session; definite local failures do not.
 type subscriptionConsumer struct {
-	r     *Runtime
+	r     *Subscriber
+	owner *subscriberGeneration
 	g     *generation
 	reg   registration
 	ctx   context.Context
@@ -36,11 +37,13 @@ type consumerEpoch struct {
 	done       chan struct{}
 }
 
-func (r *Runtime) openConsumer(ctx context.Context, g *generation, reg registration, restore bool) (*consumerEpoch, error) {
-	ch, err := g.session.Conn.Channel()
+func (r *Subscriber) openConsumer(ctx context.Context, g *generation, reg registration, restore bool) (*consumerEpoch, error) {
+	ch, err := g.channel()
 	if err != nil {
 		return nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
+	defer stop()
 	ok := false
 	defer func() {
 		if !ok {
@@ -57,6 +60,9 @@ func (r *Runtime) openConsumer(ctx context.Context, g *generation, reg registrat
 	}
 	closed := ch.NotifyClose(make(chan *amqp.Error, 1))
 	canceled := ch.NotifyCancel(make(chan string, 1))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	deliveries, err := ch.Consume(reg.queue, "pubsub", false, false, false, false, nil)
 	if err != nil {
 		return nil, err
@@ -79,9 +85,10 @@ func (c *subscriptionConsumer) start(e *consumerEpoch) {
 	var workers sync.WaitGroup
 	for i := 0; i < c.reg.Concurrency; i++ {
 		workers.Add(1)
-		c.r.workers.Add(1)
+		c.owner.workers.Add(1)
 		go func() {
 			defer workers.Done()
+			defer c.owner.workers.Done()
 			c.r.work(e.ctx, c.g, c.reg, e)
 		}()
 	}
@@ -89,7 +96,7 @@ func (c *subscriptionConsumer) start(e *consumerEpoch) {
 }
 
 func (c *subscriptionConsumer) run() {
-	defer c.r.workers.Done()
+	defer c.owner.workers.Done()
 	e := c.first
 	backoff := time.Second
 	for {
@@ -103,7 +110,7 @@ func (c *subscriptionConsumer) run() {
 		c.r.lastErr = err
 		c.r.recovering++
 		c.r.mu.Unlock()
-		c.r.cfg.Logger.Warn("pubsub subscription recovering", "namespace", c.r.cfg.Namespace,
+		c.r.logger.Warn("pubsub subscription recovering", "namespace", c.r.cfg.Namespace,
 			"subscription", c.reg.Identity, "kind", c.reg.Kind, "outcome", publishOutcome(err))
 		attrs := metric.WithAttributes(c.r.metrics.attrs(string(c.reg.Kind), c.reg.Identity)...)
 		start := time.Now()
@@ -114,7 +121,7 @@ func (c *subscriptionConsumer) run() {
 			select {
 			case <-c.ctx.Done():
 				timer.Stop()
-			case <-c.r.stop:
+			case <-c.r.life.stop:
 				timer.Stop()
 			case <-c.drain:
 				timer.Stop()
@@ -161,7 +168,7 @@ func (c *subscriptionConsumer) stopping() bool {
 		return true
 	case <-c.drain:
 		return true
-	case <-c.r.stop:
+	case <-c.r.life.stop:
 		return true
 	default:
 		return false

@@ -16,8 +16,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-func (r *Runtime) work(ctx context.Context, g *generation, reg registration, epoch *consumerEpoch) {
-	defer r.workers.Done()
+func (r *Subscriber) work(ctx context.Context, g *generation, reg registration, epoch *consumerEpoch) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -76,7 +75,7 @@ func invoke(ctx context.Context, h Handler, m Message) (err error) {
 	return h(ctx, m)
 }
 
-func (r *Runtime) process(ctx context.Context, g *generation, reg registration, d amqp.Delivery) (processErr error) {
+func (r *Subscriber) process(ctx context.Context, g *generation, reg registration, d amqp.Delivery) (processErr error) {
 	start := time.Now()
 	attrs := r.metrics.attrs(string(reg.Kind), reg.Identity)
 	opt := metric.WithAttributes(attrs...)
@@ -110,23 +109,15 @@ func (r *Runtime) process(ctx context.Context, g *generation, reg registration, 
 	if err == nil && m.Kind != reg.Kind {
 		err = fmt.Errorf("wrong message kind")
 	}
-	if err == nil && len(reg.Operations) > 0 {
-		found := false
-		for _, op := range reg.Operations {
-			if op == m.Operation || protocol.MatchTopic(op, m.Operation) {
-				found = true
-			}
-		}
-		if !found {
-			err = fmt.Errorf("unexpected operation")
-		}
+	if err == nil && m.Operation != reg.Operation {
+		err = fmt.Errorf("unexpected operation")
 	}
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "invalid protocol")
 		// Preserve malformed data for diagnosis without trusting its reply target.
 		p := amqp.Publishing{Headers: d.Headers, Body: d.Body, ContentType: d.ContentType, MessageId: d.MessageId, CorrelationId: d.CorrelationId, Type: d.Type, DeliveryMode: amqp.Persistent}
-		if err = r.publish(ctx, g, "", topology.DeadQueue(reg.queue), true, deadLetterPublishing(p, reg, "invalid_protocol", "")); err != nil {
+		if err = r.sender.send(ctx, g, "", topology.DeadQueue(reg.queue), true, deadLetterPublishing(p, reg, "invalid_protocol", "")); err != nil {
 			return err
 		}
 		r.stats.deadLetters.Add(1)
@@ -147,7 +138,7 @@ func (r *Runtime) process(ctx context.Context, g *generation, reg registration, 
 		permanent := errors.As(handlerErr, &failure)
 		if !permanent && int(m.Attempt) < len(reg.Retries) {
 			m.Attempt++
-			if err = r.publish(ctx, g, "", topology.RetryQueue(reg.queue, int(m.Attempt)), true, m.Publishing()); err != nil {
+			if err = r.sender.send(ctx, g, "", topology.RetryQueue(reg.queue, int(m.Attempt)), true, m.Publishing()); err != nil {
 				return err
 			}
 			r.stats.retries.Add(1)
@@ -162,7 +153,7 @@ func (r *Runtime) process(ctx context.Context, g *generation, reg registration, 
 		if permanent {
 			reason = "permanent_error"
 		}
-		if err = r.publish(ctx, g, "", topology.DeadQueue(reg.queue), true, deadLetterPublishing(m.Publishing(), reg, reason, failure.Code)); err != nil {
+		if err = r.sender.send(ctx, g, "", topology.DeadQueue(reg.queue), true, deadLetterPublishing(m.Publishing(), reg, reason, failure.Code)); err != nil {
 			return err
 		}
 		r.stats.deadLetters.Add(1)
@@ -189,7 +180,7 @@ func deadLetterPublishing(p amqp.Publishing, reg registration, reason, code stri
 	return p
 }
 
-func (r *Runtime) invokeHandler(ctx context.Context, reg registration, m Message) error {
+func (r *Subscriber) invokeHandler(ctx context.Context, reg registration, m Message) error {
 	start := time.Now()
 	err := invoke(ctx, reg.Handler, m)
 	elapsed := time.Since(start)
@@ -208,7 +199,7 @@ func (r *Runtime) invokeHandler(ctx context.Context, reg registration, m Message
 			fields = append(fields, "stack", string(panicErr.stack))
 		}
 		// Error text is deliberately excluded: business errors can contain secrets.
-		r.cfg.Logger.Warn("pubsub handler failed", fields...)
+		r.logger.Warn("pubsub handler failed", fields...)
 	}
 	if ctx.Err() != nil {
 		outcome = "canceled"

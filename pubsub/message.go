@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -57,8 +58,10 @@ func MessageFromContext(ctx context.Context) (Message, bool) {
 type Subscription struct {
 	Identity string
 	Kind     Kind
-	// Operations are event names or RabbitMQ topic patterns.
-	Operations            []string
+	// Operation is the exact event identity. BindingKeys filter routing keys.
+	Operation             string
+	BindingKeys           []string
+	explicitIdentity      bool
 	Handler               Handler
 	Concurrency, Prefetch int
 	// Nil selects 1s,10s,60s; an empty non-nil slice disables business retries.
@@ -66,7 +69,7 @@ type Subscription struct {
 	Middleware []Middleware
 }
 
-// HandlerIdentity uses the full package/function name; closures can collide.
+// HandlerIdentity uses the full package/function name and rejects anonymous functions.
 func HandlerIdentity(handler any) (string, error) {
 	v := reflect.ValueOf(handler)
 	if !v.IsValid() || v.Kind() != reflect.Func || v.IsNil() {
@@ -76,14 +79,25 @@ func HandlerIdentity(handler any) (string, error) {
 	if f == nil {
 		return "", fmt.Errorf("handler identity unavailable")
 	}
-	return strings.TrimSuffix(f.Name(), "-fm"), nil
+	name := strings.TrimSuffix(f.Name(), "-fm")
+	if regexp.MustCompile(`\.func[0-9]+(?:\.|$)`).MatchString(name) {
+		return "", fmt.Errorf("anonymous handler requires WithSubscription")
+	}
+	return name, nil
 }
 
 type SubscriptionOption func(*Subscription)
 
 func WithSubscription(name string) SubscriptionOption {
-	return func(s *Subscription) { s.Identity = name }
+	return func(s *Subscription) { s.Identity = name; s.explicitIdentity = true }
 }
+
+// WithBindingKeys selects topic bindings; omitted keys default to #.
+func WithBindingKeys(keys ...string) SubscriptionOption {
+	snapshot := append([]string{}, keys...)
+	return func(s *Subscription) { s.BindingKeys = append([]string{}, snapshot...) }
+}
+
 func WithConcurrency(workers, prefetch int) SubscriptionOption {
 	return func(s *Subscription) { s.Concurrency = workers; s.Prefetch = prefetch }
 }
@@ -91,7 +105,7 @@ func WithRetries(delays ...time.Duration) SubscriptionOption {
 	return func(s *Subscription) { s.Retries = append([]time.Duration{}, delays...) }
 }
 
-// WithMiddleware appends subscription middleware inside Runtime middleware.
+// WithMiddleware appends subscription middleware inside Subscriber middleware.
 func WithMiddleware(middleware ...Middleware) SubscriptionOption {
 	snapshot := append([]Middleware(nil), middleware...)
 	return func(s *Subscription) { s.Middleware = append(s.Middleware, snapshot...) }

@@ -16,11 +16,6 @@ func RetryQueue(queue string, attempt int) string { return fmt.Sprintf("%s.retry
 func DeadQueue(queue string) string               { return queue + ".dead" }
 
 func Declare(ch *amqp.Channel, s Subscription) error {
-	if s.Exchange != "" {
-		if err := ch.ExchangeDeclare(s.Exchange, "topic", true, false, false, false, nil); err != nil {
-			return err
-		}
-	}
 	args := amqp.Table{"x-queue-type": "quorum", "x-overflow": "reject-publish", "x-delivery-limit": int32(-1)}
 	for _, q := range []string{s.Queue, DeadQueue(s.Queue)} {
 		if _, err := ch.QueueDeclare(q, true, false, false, false, args); err != nil {
