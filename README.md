@@ -17,10 +17,12 @@ together. When generating a consumer API, read `aip/list.proto`,
 `pubsub/pubsub.proto`, and `validate/validate.proto` from the same module version
 used at runtime. The source import paths are relative to the module root.
 
-Set the application's version at build time:
+Use `project.Name`, `project.Version`, and `project.ID` directly. Set the name
+before startup; the version defaults to `dev` and the ID defaults to the hostname.
+The name and version can also be set at build time:
 
 ```sh
-go build -ldflags "-X github.com/lwbio/kit/project.Version=v1.2.3" ./cmd/server
+go build -ldflags "-X github.com/lwbio/kit/project.Name=my-service -X github.com/lwbio/kit/project.Version=v1.2.3" ./cmd/server
 ```
 
 To work on the library, install the Go version in `go.mod` and Buf. Run
