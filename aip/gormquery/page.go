@@ -6,30 +6,29 @@ import (
 	"reflect"
 	"time"
 
-	filtergorm "github.com/lwbio/kit/aip/filtering/gorm"
-	"github.com/lwbio/kit/aip/pagination"
 	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
+	"github.com/lwbio/kit/aip/pagination"
 	"go.einride.tech/aip/ordering"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// Field shares filter metadata; only sortable fields need a value codec.
+// Only sortable fields need a cursor codec.
 // Values must be non-null. Column names and codecs are trusted application code.
 type field[T any] struct {
-	filtergorm.Field
+	Field
 	Encode func(T) string
 	Decode func(string) (any, error)
 }
 
 func stringField[T any](column string, get func(T) string) field[T] {
-	return field[T]{Field: filtergorm.Field{Column: column, Type: "string"}, Encode: get,
+	return field[T]{Field: Field{Column: column, Type: "string"}, Encode: get,
 		Decode: func(value string) (any, error) { return value, nil }}
 }
 
 func uuidField[T any](column string, get func(T) uuid.UUID) field[T] {
-	return field[T]{Field: filtergorm.Field{Column: column, Type: "string"},
+	return field[T]{Field: Field{Column: column, Type: "string"},
 		Encode: func(row T) string { return get(row).String() },
 		Decode: func(value string) (any, error) {
 			id, err := uuid.Parse(value)
@@ -41,7 +40,7 @@ func uuidField[T any](column string, get func(T) uuid.UUID) field[T] {
 }
 
 func timeField[T any](column string, get func(T) time.Time) field[T] {
-	return field[T]{Field: filtergorm.Field{Column: column, Type: "time"},
+	return field[T]{Field: Field{Column: column, Type: "time"},
 		Encode: func(row T) string { return get(row).UTC().Format(time.RFC3339Nano) },
 		Decode: func(value string) (any, error) {
 			stamp, err := time.Parse(time.RFC3339Nano, value)

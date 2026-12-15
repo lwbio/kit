@@ -8,18 +8,22 @@ import (
 	"time"
 
 	"github.com/go-kratos/kratos/v3/log"
+	"github.com/lwbio/kit/idem/internal/mysql"
+	"github.com/lwbio/kit/idem/internal/postgres"
+	"github.com/lwbio/kit/internal/sqlstore"
+	"github.com/lwbio/kit/transaction"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
-// ExecTx adds optional idempotency to the owner's transaction runner and
-// context-bound connection. It never creates a client or schema. The runner must
-// reject nesting and finish commit before returning; fn must use its context.
-func ExecTx(ctx context.Context, run func(context.Context, func(context.Context) error) error, connection func(context.Context) *gorm.DB, fn func(context.Context) error, opts ...TxOption) (err error) {
+// ExecTransaction uses the SQL identity supplied by Server(nil) by default.
+// Use one outer transaction per command. Replay results are available after commit.
+func ExecTransaction(ctx context.Context, manager transaction.Manager, fn func(context.Context) error, opts ...TxOption) (err error) {
+	if manager == nil || transaction.InTx(ctx) {
+		return ErrUnavailable
+	}
 	callback := fn
 	fn = func(ctx context.Context) error {
 		err := callback(ctx)
@@ -28,18 +32,21 @@ func ExecTx(ctx context.Context, run func(context.Context, func(context.Context)
 		}
 		return err
 	}
-	var options TxOptions
+	options := TxOptions{Retention: requestRetention}
+	if rc := requestContextFrom(ctx); rc.transactional {
+		options.Request = rc.Request
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&options)
 		}
 	}
 	if options.Request == (Request{}) {
-		return run(ctx, fn)
+		return manager.ExecTx(ctx, fn)
 	}
 	request := options.Request
 	defer observeSQLRequest(ctx, request, &err)
-	if request.ID == "" || request.Operation == "" || request.Fingerprint == "" {
+	if options.Retention < time.Millisecond || request.ID == "" || request.Operation == "" || request.Fingerprint == "" {
 		return ErrInvalidArgument
 	}
 	var replayTarget any
@@ -50,9 +57,10 @@ func ExecTx(ctx context.Context, run func(context.Context, func(context.Context)
 		}
 		replayTarget = reflect.New(value.Elem().Type()).Interface()
 	}
-	records := requestRepo{connection: connection}
+	queries := statements(manager.Dialect())
 	var replay bool
-	err = run(ctx, func(ctx context.Context) error {
+	err = manager.ExecTx(ctx, func(ctx context.Context) error {
+		records := requestRepo{manager, queries, manager.Dialect(), options.Retention.Microseconds()}
 		var err error
 		replay, err = records.Check(ctx, request, replayTarget)
 		if err != nil || replay {
@@ -75,61 +83,70 @@ func ExecTx(ctx context.Context, run func(context.Context, func(context.Context)
 	return nil
 }
 
-const mutationRetention = 24 * time.Hour
+type queries struct{ schema, reserve, read, reset, clean string }
 
-// mutationRecord is committed together with the resource, never as a pending lease.
-type mutationRecord struct {
-	ID          uint64    `gorm:"primaryKey;autoIncrement"`
-	Operation   string    `gorm:"type:varchar(255);not null"`
-	RequestID   string    `gorm:"type:char(36);not null;uniqueIndex:mutation_request_id"`
-	Fingerprint string    `gorm:"type:char(64);not null"`
-	Result      []byte    `gorm:"type:longblob"`
-	CreatedAt   time.Time `gorm:"not null;precision:6"`
-	ExpiresAt   time.Time `gorm:"not null;precision:6;index:mutation_expiry"`
+func statements(d transaction.Dialect) queries {
+	if d == transaction.PostgreSQL {
+		return queries{postgres.Schema, postgres.Reserve, postgres.Read, postgres.Reset, postgres.Clean}
+	}
+	return queries{mysql.Schema, mysql.Reserve, mysql.Read, mysql.Reset, mysql.Clean}
 }
-
-func (mutationRecord) TableName() string { return "todo_mutations" }
 
 type requestRepo struct {
-	connection func(context.Context) *gorm.DB
+	tx              transaction.Executor
+	q               queries
+	dialect         transaction.Dialect
+	retentionMicros int64
 }
 
-// Migrate explicitly prepares optional SQL idempotency storage.
-// Run during deployment before enabling any WithIdempotency calls.
-func Migrate(ctx context.Context, db *gorm.DB) error {
-	return sqlError(ctx, db.WithContext(ctx).AutoMigrate(&mutationRecord{}))
+func Migrate(ctx context.Context, manager transaction.Database) error {
+	if manager == nil {
+		return ErrInvalidArgument
+	}
+	if err := manager.Dialect().Validate(); err != nil {
+		return err
+	}
+	db, err := manager.SQLDB()
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, statements(manager.Dialect()).schema)
+	return err
 }
 
-// Check reserves and locks a request until its enclosing transaction completes.
 func (r *requestRepo) Check(ctx context.Context, request Request, result any) (bool, error) {
-	if !inTransaction(r.connection(ctx)) || request.ID == "" || request.Operation == "" || request.Fingerprint == "" {
+	if _, err := r.tx.ExecContext(ctx, r.q.reserve, request.ID, request.Operation, request.Fingerprint, r.retentionMicros); err != nil {
+		return false, sqlError(ctx, err)
+	}
+	rows, err := r.tx.QueryContext(ctx, r.q.read, request.ID)
+	if err != nil {
+		return false, sqlError(ctx, err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
 		return false, ErrUnavailable
 	}
-	tx := r.connection(ctx)
-	now := time.Now().UTC()
-	row := mutationRecord{Operation: request.Operation, RequestID: request.ID, Fingerprint: request.Fingerprint, CreatedAt: now, ExpiresAt: now.Add(mutationRetention)}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+	var operation, fingerprint string
+	var data []byte
+	var expired bool
+	if err := rows.Scan(&operation, &fingerprint, &data, &expired); err != nil {
 		return false, sqlError(ctx, err)
 	}
-	row = mutationRecord{}
-	if err := tx.Where("request_id = ?", request.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error; err != nil {
+	if err := rows.Close(); err != nil {
 		return false, sqlError(ctx, err)
 	}
-	if !row.ExpiresAt.After(time.Now().UTC()) {
-		// Replace expired identity while holding the row lock.
-		if err := tx.Model(&row).Updates(map[string]any{"operation": request.Operation, "fingerprint": request.Fingerprint, "result": nil, "created_at": now, "expires_at": now.Add(mutationRetention)}).Error; err != nil {
-			return false, sqlError(ctx, err)
-		}
-		return false, nil
+	if expired {
+		_, err := r.tx.ExecContext(ctx, r.q.reset, request.Operation, request.Fingerprint, r.retentionMicros, request.ID)
+		return false, sqlError(ctx, err)
 	}
-	if row.Operation != request.Operation || row.Fingerprint != request.Fingerprint {
+	if operation != request.Operation || fingerprint != request.Fingerprint {
 		return false, ErrConflict
 	}
-	if len(row.Result) == 0 {
+	if len(data) == 0 {
 		return false, nil
 	}
 	var saved requestResult
-	if err := json.Unmarshal(row.Result, &saved); err != nil {
+	if err := json.Unmarshal(data, &saved); err != nil {
 		return false, sqlError(ctx, err)
 	}
 	if saved.Version != 1 {
@@ -153,9 +170,6 @@ type requestResult struct {
 }
 
 func (r *requestRepo) Save(ctx context.Context, request Request, result any) error {
-	if !inTransaction(r.connection(ctx)) || request.ID == "" || request.Operation == "" || request.Fingerprint == "" {
-		return ErrUnavailable
-	}
 	saved := requestResult{Version: 1}
 	if result != nil {
 		value, err := json.Marshal(result)
@@ -171,40 +185,37 @@ func (r *requestRepo) Save(ctx context.Context, request Request, result any) err
 	if err != nil {
 		return sqlError(ctx, err)
 	}
-	now := time.Now().UTC()
-	updated := r.connection(ctx).Model(&mutationRecord{}).
-		Where("request_id = ? AND operation = ? AND fingerprint = ? AND (result IS NULL OR LENGTH(result) = 0)", request.ID, request.Operation, request.Fingerprint).
-		Updates(map[string]any{"result": encoded, "created_at": now, "expires_at": now.Add(mutationRetention)})
-	if updated.Error != nil {
-		return sqlError(ctx, updated.Error)
+	query := sqlstore.Bind(r.dialect, "UPDATE idempotency_records SET result=? WHERE request_id=? AND result IS NULL")
+	res, err := r.tx.ExecContext(ctx, query, encoded, request.ID)
+	if err != nil {
+		return sqlError(ctx, err)
 	}
-	if updated.RowsAffected != 1 {
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
 		return ErrUnavailable
 	}
 	return nil
 }
 
-// Recheck expiry when deleting: a selected key may have been reused meanwhile.
-func cleanExpired(ctx context.Context, db *gorm.DB, cutoff time.Time) error {
+func cleanExpired(ctx context.Context, manager transaction.Database, cutoff time.Time) error {
+	db, err := manager.SQLDB()
+	if err != nil {
+		return err
+	}
 	for {
-		var ids []uint64
-		if err := db.WithContext(ctx).Model(&mutationRecord{}).Where("expires_at <= ?", cutoff).Order("id").Limit(500).Pluck("id", &ids).Error; err != nil {
+		res, err := db.ExecContext(ctx, statements(manager.Dialect()).clean, cutoff.UTC())
+		if err != nil {
 			return err
 		}
-		if len(ids) == 0 {
-			return nil
+		n, err := res.RowsAffected()
+		if err != nil || n < 500 {
+			return err
 		}
-		deleted := db.WithContext(ctx).Where("id IN ? AND expires_at <= ?", ids, cutoff).Delete(&mutationRecord{})
-		if deleted.Error != nil {
-			return deleted.Error
-		}
-		count, _ := otel.Meter("github.com/lwbio/kit/idem").Int64Counter("mutation.cleanup.deleted")
-		count.Add(ctx, deleted.RowsAffected)
 	}
 }
 
 // CleanExpired removes records expired at cutoff. Callers own scheduling.
-func CleanExpired(ctx context.Context, db *gorm.DB, cutoff time.Time) error {
+func CleanExpired(ctx context.Context, db transaction.Database, cutoff time.Time) error {
 	ctx, span := otel.Tracer("github.com/lwbio/kit/idem").Start(ctx, "mutation.cleanup")
 	start := time.Now()
 	err := cleanExpired(ctx, db, cutoff)
@@ -225,11 +236,6 @@ func CleanExpired(ctx context.Context, db *gorm.DB, cutoff time.Time) error {
 	}
 	span.End()
 	return sqlError(ctx, err)
-}
-
-func inTransaction(db *gorm.DB) bool {
-	_, ok := db.Statement.ConnPool.(gorm.TxCommitter)
-	return ok
 }
 
 func sqlError(ctx context.Context, err error) error {

@@ -1,0 +1,28 @@
+# Go build and test output
+/bin/
+/dist/
+/protoc-gen-go-grpc-outbox
+/protoc-gen-go-resourcename
+*.exe
+*.test
+*.prof
+/coverage/
+coverage.out
+coverage.html
+
+# Local workspace and environment
+/go.work
+/go.work.sum
+/.codex-attachments/
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

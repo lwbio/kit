@@ -9,23 +9,30 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const requestRetention = 24 * time.Hour
+const requestRetention = 30 * 24 * time.Hour
 
 type requestStore struct {
-	rdb    *redis.Client
-	prefix string
+	rdb       *redis.Client
+	prefix    string
+	retention time.Duration
 }
+
+// WithRedisRetention sets the replay window for the Redis adapter.
+func WithRedisRetention(d time.Duration) Option { return func(o *options) { o.redisRetention = d } }
 
 // WithPrefix uses the prefix verbatim; include a delimiter if desired.
 func WithPrefix(prefix string) Option { return func(o *options) { o.prefix = prefix } }
 
 // NewRequestStore borrows rdb; its caller owns the client's lifecycle.
 func NewRequestStore(rdb *redis.Client, opts ...Option) Store {
-	o := options{prefix: "idem:requests:"}
+	o := options{prefix: "idem:requests:", redisRetention: requestRetention}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return &requestStore{rdb: rdb, prefix: o.prefix}
+	if o.redisRetention < time.Millisecond {
+		panic("idem: Redis retention must be at least one millisecond")
+	}
+	return &requestStore{rdb: rdb, prefix: o.prefix, retention: o.redisRetention}
 }
 
 var claimRequest = redis.NewScript(`
@@ -47,7 +54,7 @@ func (s *requestStore) Claim(ctx context.Context, r *Record) (*Record, bool, err
 	if s.rdb == nil {
 		return nil, false, fmt.Errorf("idem: storage unavailable")
 	}
-	values, err := claimRequest.Run(ctx, s.rdb, []string{s.prefix + r.RequestID}, r.Operation, r.Fingerprint, r.Owner, requestRetention.Milliseconds()).Slice()
+	values, err := claimRequest.Run(ctx, s.rdb, []string{s.prefix + r.RequestID}, r.Operation, r.Fingerprint, r.Owner, s.retention.Milliseconds()).Slice()
 	if err != nil {
 		return nil, false, s.failure(ctx, r.RequestID, err)
 	}
@@ -74,7 +81,7 @@ func (s *requestStore) Finish(ctx context.Context, r *Record) error {
 	if r.State != "SUCCEEDED" && r.State != "UNKNOWN" {
 		return fmt.Errorf("idem: invalid terminal state %q", r.State)
 	}
-	n, err := finishRequest.Run(ctx, s.rdb, []string{s.prefix + r.RequestID}, r.Owner, r.State, r.Response, requestRetention.Milliseconds()).Int()
+	n, err := finishRequest.Run(ctx, s.rdb, []string{s.prefix + r.RequestID}, r.Owner, r.State, r.Response, s.retention.Milliseconds()).Int()
 	if err != nil {
 		return s.failure(ctx, r.RequestID, err)
 	}

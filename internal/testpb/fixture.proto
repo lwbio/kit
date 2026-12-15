@@ -10,6 +10,7 @@ import "google/api/resource.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
+import "grpcclient/options.proto";
 import "pubsub/pubsub.proto";
 import "validate/validate.proto";
 
@@ -254,14 +255,47 @@ enum Event {
   EVENT_UNSPECIFIED = 0;
   EVENT_ITEM_CREATED = 1 [(pubsub.v1.event_message) = "kit.testing.v1.ItemCreatedEvent"];
   EVENT_ITEM_DELETED = 3 [(pubsub.v1.event_message) = "kit.testing.v1.ItemDeletedEvent"];
+  EVENT_ORDER_CREATED = 4 [(pubsub.v1.event_message) = "kit.testing.v1.OrderCreatedEvent"];
 }
 
 service ItemService {
-  rpc CreateItem(CreateItemRequest) returns (Item);
+  rpc CreateItem(CreateItemRequest) returns (Item) {
+    option (kit.grpcclient.v1.outbox) = true;
+  }
   rpc UpdateItem(UpdateItemRequest) returns (Item);
   rpc DeleteItem(DeleteItemRequest) returns (google.protobuf.Empty);
   rpc GetItem(GetItemRequest) returns (Item);
   rpc ListItems(ListItemsRequest) returns (Item);
   rpc WatchItems(WatchItemsRequest) returns (stream Item);
   rpc SyncItems(stream SyncItemsRequest) returns (stream Item);
+}
+
+message ReserveStockRequest {
+  string request_id = 1;
+  string order_id = 2 [(buf.validate.field).string.min_len = 1];
+  string sku_id = 3 [(buf.validate.field).string.min_len = 1];
+  int32 quantity = 4 [(buf.validate.field).int32.gt = 0];
+}
+
+service InventoryService {
+  rpc ReserveStock(ReserveStockRequest) returns (google.protobuf.Empty) {
+    option (kit.grpcclient.v1.outbox) = true;
+  }
+}
+
+message OrderCreatedEvent {
+  string order_id = 1;
+  string sku_id = 2;
+  int32 quantity = 3;
+}
+
+message CreateOrderRequest {
+  string request_id = 1;
+  string order_id = 2;
+  string sku_id = 3;
+  int32 quantity = 4;
+}
+
+service OrderService {
+  rpc CreateOrder(CreateOrderRequest) returns (google.protobuf.Empty);
 }

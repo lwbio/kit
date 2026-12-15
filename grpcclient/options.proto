@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package kit.grpcclient.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/lwbio/kit/grpcclient/grpcclientpb;grpcclientpb";
+
+extend google.protobuf.MethodOptions {
+  // Generates a transactional client method for this unary RPC.
+  bool outbox = 50001;
+}

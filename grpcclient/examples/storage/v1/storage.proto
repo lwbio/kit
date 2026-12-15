@@ -2,9 +2,9 @@ syntax = "proto3";
 
 package storage.v1;
 
-option go_package = "github.com/lwbio/kit/storage/v1;storagev1";
+option go_package = "github.com/lwbio/kit/grpcclient/examples/storage/v1;storagev1";
 
-// StorageService is an example external contract, not hosted by this template.
+// StorageService defines the external API used by the gRPC client example.
 service StorageService {
   // The first frame contains metadata; remaining frames contain up to 256 KiB.
   // An empty file consists of a metadata frame followed by EOF.

@@ -3,14 +3,13 @@ package gormquery
 import (
 	"context"
 	"fmt"
-	"github.com/lwbio/kit/aip/pagination"
 	"reflect"
 	"strconv"
 	"sync"
 	"time"
 
-	filtergorm "github.com/lwbio/kit/aip/filtering/gorm"
 	"github.com/google/uuid"
+	"github.com/lwbio/kit/aip/pagination"
 	"go.einride.tech/aip/filtering"
 	"go.einride.tech/aip/ordering"
 	"gorm.io/gorm"
@@ -124,15 +123,11 @@ func modelField[T any](f *schema.Field) (field[T], error) {
 	case reflect.String:
 		return stringField(f.DBName, func(row T) string { return reflect.ValueOf(get(row)).String() }), nil
 	case reflect.Bool:
-		return field[T]{Field: filtergorm.Field{Column: f.DBName, Type: "bool"}, Encode: func(row T) string { return strconv.FormatBool(reflect.ValueOf(get(row)).Bool()) }, Decode: func(s string) (any, error) { return strconv.ParseBool(s) }}, nil
+		return field[T]{Field: Field{Column: f.DBName, Type: "bool"}, Encode: func(row T) string { return strconv.FormatBool(reflect.ValueOf(get(row)).Bool()) }, Decode: func(s string) (any, error) { return strconv.ParseBool(s) }}, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return field[T]{Field: filtergorm.Field{Column: f.DBName, Type: "int"}, Encode: func(row T) string { return strconv.FormatInt(reflect.ValueOf(get(row)).Int(), 10) }, Decode: func(s string) (any, error) { return strconv.ParseInt(s, 10, typ.Bits()) }}, nil
+		return field[T]{Field: Field{Column: f.DBName, Type: "int"}, Encode: func(row T) string { return strconv.FormatInt(reflect.ValueOf(get(row)).Int(), 10) }, Decode: func(s string) (any, error) { return strconv.ParseInt(s, 10, typ.Bits()) }}, nil
 	}
 	return field[T]{}, fmt.Errorf("unsupported field %s", f.Name)
-}
-
-func (m *model[T]) Filter(f filtering.Filter) (clause.Expression, error) {
-	return filtergorm.Parse(f, m.Types, m.columns)
 }
 
 // Updates returns only explicitly allowed columns, retaining zero values.
@@ -151,12 +146,14 @@ func (m *model[T]) Updates(ctx context.Context, row *T, fields []string) (map[st
 
 // Validate checks policy and warms the model cache using this DB's schema.
 func Validate[T Policy](db *gorm.DB) error { _, err := modelFor[T](db); return err }
+
+// Filter derives the field and column mappings from the GORM model.
 func Filter[T Policy](db *gorm.DB, f filtering.Filter) (clause.Expression, error) {
 	m, err := modelFor[T](db)
 	if err != nil {
 		return nil, err
 	}
-	return m.Filter(f)
+	return Parse(f, m.Types, m.columns)
 }
 func Find[T Policy](db *gorm.DB, order ordering.OrderBy, page pagination.Page) ([]T, *pagination.Cursor, error) {
 	m, err := modelFor[T](db)

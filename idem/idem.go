@@ -45,76 +45,56 @@ var (
 type options struct {
 	store           Store
 	prefix          string
-	operations      map[string]bool
-	transactional   map[string]bool
 	finalizeTimeout time.Duration
+	redisRetention  time.Duration
 }
 type Option func(*options)
 
-// WithOperations enables only these exact RPC names. The default enables none.
-func WithOperations(operations ...string) Option {
-	return func(o *options) {
-		o.operations = make(map[string]bool, len(operations))
-		for _, op := range operations {
-			o.operations[op] = true
-		}
-	}
-}
-
-// WithTransactionalOperations prepares request identity in context without Redis
-// claims or a transaction. The usecase explicitly opts its DB work into ExecTx.
-func WithTransactionalOperations(operations ...string) Option {
-	return func(o *options) {
-		o.transactional = make(map[string]bool, len(operations))
-		for _, op := range operations {
-			o.transactional[op] = true
-		}
-	}
-}
-
 // Request is transport-independent identity assembled from the complete request.
 type Request struct{ ID, Operation, Fingerprint string }
-type identityKey struct{}
 
+type requestContextKey struct{}
+type requestContext struct {
+	Request
+	message       proto.Message
+	transactional bool
+}
+
+func requestContextFrom(ctx context.Context) requestContext {
+	rc, _ := ctx.Value(requestContextKey{}).(requestContext)
+	return rc
+}
+
+// RequestFromContext returns the current request identity in either storage mode.
 func RequestFromContext(ctx context.Context) Request {
-	request, _ := ctx.Value(identityKey{}).(Request)
-	return request
+	return requestContextFrom(ctx).Request
 }
 
 func WithFinalizeTimeout(timeout time.Duration) Option {
 	return func(o *options) { o.finalizeTimeout = timeout }
 }
 
-type server struct {
-	store Store
-	options
-}
+type server struct{ options }
 
-// Server never opens a transaction or retries next. Missing IDs and operations
-// outside the allowlist pass through. Invalid timeout options panic at construction.
+// Server handles all unary protobuf requests with a nonempty GetRequestId.
+// With a Redis client or custom store it claims and replays responses directly.
+// Without either, it supplies request identity to ExecTransaction.
 func Server(cache *redis.Client, opts ...Option) middleware.Middleware {
 	o := newOptions(opts...)
-	store := o.store
-	if store == nil {
-		store = NewRequestStore(cache, WithPrefix(o.prefix))
+	if o.store == nil && cache != nil {
+		o.store = NewRequestStore(cache, WithPrefix(o.prefix), WithRedisRetention(o.redisRetention))
 	}
-	p := &server{store: store, options: o}
+	p := &server{options: o}
 	return p.middleware()
 }
 
 func newOptions(opts ...Option) options {
-	o := options{prefix: "idem:requests:", finalizeTimeout: 2 * time.Second}
+	o := options{prefix: "idem:requests:", redisRetention: requestRetention, finalizeTimeout: 2 * time.Second}
 	for _, opt := range opts {
 		opt(&o)
 	}
 	if o.finalizeTimeout <= 0 {
 		panic("idem: finalization timeout must be positive")
-	}
-
-	for operation := range o.transactional {
-		if o.operations[operation] {
-			panic("idem: operation cannot use Redis and SQL together")
-		}
 	}
 	return o
 }
@@ -125,23 +105,14 @@ func (p *server) middleware() middleware.Middleware {
 	}
 }
 
-type requestContextKey struct{}
-type requestContext struct {
-	identity  Request
-	operation string
-	request   proto.Message
-}
-
 func (p *server) handle(ctx context.Context, req any, next middleware.Handler) (any, error) {
-	// Identity belongs to one invocation, not arbitrary downstream operations.
-	if RequestFromContext(ctx) != (Request{}) {
-		ctx = context.WithValue(ctx, identityKey{}, Request{})
-	}
-	if len(p.operations) == 0 && len(p.transactional) == 0 {
-		return next(ctx, req)
-	}
+	current := requestContextFrom(ctx)
 	keyed, ok := req.(interface{ GetRequestId() string })
 	if !ok || keyed.GetRequestId() == "" {
+		// An unkeyed nested call must not inherit its parent's identity.
+		if current.message != nil {
+			ctx = context.WithValue(ctx, requestContextKey{}, requestContext{})
+		}
 		return next(ctx, req)
 	}
 	tr, ok := transport.FromServerContext(ctx)
@@ -149,26 +120,24 @@ func (p *server) handle(ctx context.Context, req any, next middleware.Handler) (
 		return nil, ErrUnavailable
 	}
 	op := tr.Operation()
-	if !p.operations[op] && !p.transactional[op] {
-		return next(ctx, req)
-	}
 	msg, ok := req.(proto.Message)
 	if !ok || msg == nil || !msg.ProtoReflect().IsValid() {
 		return nil, ErrUnavailable
 	}
-	if marker, ok := ctx.Value(requestContextKey{}).(requestContext); ok && marker.operation == op && marker.request == msg {
-		if marker.identity != (Request{}) {
-			ctx = context.WithValue(ctx, identityKey{}, marker.identity)
-		}
+	if current.Operation == op && current.message == msg {
 		return next(ctx, req)
 	}
 	record, response, err := p.identify(op, keyed.GetRequestId(), msg)
 	if err != nil {
 		return nil, err
 	}
-	if p.transactional[op] {
-		ctx = context.WithValue(ctx, identityKey{}, Request{ID: record.RequestID, Operation: record.Operation, Fingerprint: record.Fingerprint})
-		ctx = context.WithValue(ctx, requestContextKey{}, requestContext{operation: op, request: msg, identity: RequestFromContext(ctx)})
+	rc := requestContext{
+		Request:       Request{ID: record.RequestID, Operation: record.Operation, Fingerprint: record.Fingerprint},
+		message:       msg,
+		transactional: p.store == nil,
+	}
+	ctx = context.WithValue(ctx, requestContextKey{}, rc)
+	if rc.transactional {
 		return next(ctx, req)
 	}
 	stored, fresh, err := p.claim(ctx, record)
@@ -178,7 +147,6 @@ func (p *server) handle(ctx context.Context, req any, next middleware.Handler) (
 	if !fresh {
 		return p.replay(record, stored, response)
 	}
-	ctx = context.WithValue(ctx, requestContextKey{}, requestContext{operation: op, request: msg})
 	return p.execute(ctx, msg, record, next)
 }
 
@@ -198,9 +166,6 @@ func (p *server) identify(operation, requestID string, msg proto.Message) (*Reco
 	return &Record{RequestID: parsed.String(), Operation: operation, Fingerprint: fingerprint, Owner: uuid.NewString(), State: "PROCESSING"}, response, nil
 }
 func (p *server) claim(ctx context.Context, record *Record) (*Record, bool, error) {
-	if p.store == nil {
-		return nil, false, ErrUnavailable
-	}
 	stored, fresh, err := p.store.Claim(ctx, record)
 	if err != nil || (!fresh && stored == nil) {
 		return nil, false, ErrUnavailable
@@ -343,10 +308,14 @@ var ErrIdempotencyReplayed = stderrors.New("idempotency result replayed")
 var ErrInvalidArgument = kerrors.BadRequest("IDEMPOTENCY_INVALID_ARGUMENT", "invalid idempotency transaction options")
 
 type TxOptions struct {
-	Request Request
-	Result  any
+	Retention time.Duration
+	Request   Request
+	Result    any
 }
 type TxOption func(*TxOptions)
+
+// WithRetention sets the SQL replay window for one transaction.
+func WithRetention(d time.Duration) TxOption { return func(o *TxOptions) { o.Retention = d } }
 
 // WithIdempotency enables SQL replay. Result is a non-nil pointer or nil for
 // success-only operations; inspect it only after success or a successful replay.
@@ -354,5 +323,5 @@ func WithIdempotency(request Request, result any) TxOption {
 	return func(o *TxOptions) { o.Request, o.Result = request, result }
 }
 
-// WithStore overrides the default Redis adapter. A nil store uses Redis.
+// WithStore supplies a custom response store in place of Redis.
 func WithStore(store Store) Option { return func(o *options) { o.store = store } }

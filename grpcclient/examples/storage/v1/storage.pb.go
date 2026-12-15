@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.11
 // 	protoc        (unknown)
-// source: storage/v1/storage.proto
+// source: grpcclient/examples/storage/v1/storage.proto
 
 package storagev1
 
@@ -30,7 +30,7 @@ type Object struct {
 
 func (x *Object) Reset() {
 	*x = Object{}
-	mi := &file_storage_v1_storage_proto_msgTypes[0]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -42,7 +42,7 @@ func (x *Object) String() string {
 func (*Object) ProtoMessage() {}
 
 func (x *Object) ProtoReflect() protoreflect.Message {
-	mi := &file_storage_v1_storage_proto_msgTypes[0]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -55,7 +55,7 @@ func (x *Object) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Object.ProtoReflect.Descriptor instead.
 func (*Object) Descriptor() ([]byte, []int) {
-	return file_storage_v1_storage_proto_rawDescGZIP(), []int{0}
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Object) GetName() string {
@@ -75,7 +75,7 @@ type UploadMetadata struct {
 
 func (x *UploadMetadata) Reset() {
 	*x = UploadMetadata{}
-	mi := &file_storage_v1_storage_proto_msgTypes[1]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -87,7 +87,7 @@ func (x *UploadMetadata) String() string {
 func (*UploadMetadata) ProtoMessage() {}
 
 func (x *UploadMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_storage_v1_storage_proto_msgTypes[1]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -100,7 +100,7 @@ func (x *UploadMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadMetadata.ProtoReflect.Descriptor instead.
 func (*UploadMetadata) Descriptor() ([]byte, []int) {
-	return file_storage_v1_storage_proto_rawDescGZIP(), []int{1}
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *UploadMetadata) GetParent() string {
@@ -130,7 +130,7 @@ type CreateObjectRequest struct {
 
 func (x *CreateObjectRequest) Reset() {
 	*x = CreateObjectRequest{}
-	mi := &file_storage_v1_storage_proto_msgTypes[2]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -142,7 +142,7 @@ func (x *CreateObjectRequest) String() string {
 func (*CreateObjectRequest) ProtoMessage() {}
 
 func (x *CreateObjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_storage_v1_storage_proto_msgTypes[2]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -155,7 +155,7 @@ func (x *CreateObjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateObjectRequest.ProtoReflect.Descriptor instead.
 func (*CreateObjectRequest) Descriptor() ([]byte, []int) {
-	return file_storage_v1_storage_proto_rawDescGZIP(), []int{2}
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *CreateObjectRequest) GetPayload() isCreateObjectRequest_Payload {
@@ -208,7 +208,7 @@ type GetObjectRequest struct {
 
 func (x *GetObjectRequest) Reset() {
 	*x = GetObjectRequest{}
-	mi := &file_storage_v1_storage_proto_msgTypes[3]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -220,7 +220,7 @@ func (x *GetObjectRequest) String() string {
 func (*GetObjectRequest) ProtoMessage() {}
 
 func (x *GetObjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_storage_v1_storage_proto_msgTypes[3]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -233,7 +233,7 @@ func (x *GetObjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetObjectRequest.ProtoReflect.Descriptor instead.
 func (*GetObjectRequest) Descriptor() ([]byte, []int) {
-	return file_storage_v1_storage_proto_rawDescGZIP(), []int{3}
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *GetObjectRequest) GetName() string {
@@ -252,7 +252,7 @@ type GetObjectResponse struct {
 
 func (x *GetObjectResponse) Reset() {
 	*x = GetObjectResponse{}
-	mi := &file_storage_v1_storage_proto_msgTypes[4]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -264,7 +264,7 @@ func (x *GetObjectResponse) String() string {
 func (*GetObjectResponse) ProtoMessage() {}
 
 func (x *GetObjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_storage_v1_storage_proto_msgTypes[4]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -277,7 +277,7 @@ func (x *GetObjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetObjectResponse.ProtoReflect.Descriptor instead.
 func (*GetObjectResponse) Descriptor() ([]byte, []int) {
-	return file_storage_v1_storage_proto_rawDescGZIP(), []int{4}
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetObjectResponse) GetContent() []byte {
@@ -296,7 +296,7 @@ type GetObjectUrlRequest struct {
 
 func (x *GetObjectUrlRequest) Reset() {
 	*x = GetObjectUrlRequest{}
-	mi := &file_storage_v1_storage_proto_msgTypes[5]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -308,7 +308,7 @@ func (x *GetObjectUrlRequest) String() string {
 func (*GetObjectUrlRequest) ProtoMessage() {}
 
 func (x *GetObjectUrlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_storage_v1_storage_proto_msgTypes[5]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -321,7 +321,7 @@ func (x *GetObjectUrlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetObjectUrlRequest.ProtoReflect.Descriptor instead.
 func (*GetObjectUrlRequest) Descriptor() ([]byte, []int) {
-	return file_storage_v1_storage_proto_rawDescGZIP(), []int{5}
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetObjectUrlRequest) GetName() string {
@@ -340,7 +340,7 @@ type GetObjectUrlResponse struct {
 
 func (x *GetObjectUrlResponse) Reset() {
 	*x = GetObjectUrlResponse{}
-	mi := &file_storage_v1_storage_proto_msgTypes[6]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +352,7 @@ func (x *GetObjectUrlResponse) String() string {
 func (*GetObjectUrlResponse) ProtoMessage() {}
 
 func (x *GetObjectUrlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_storage_v1_storage_proto_msgTypes[6]
+	mi := &file_grpcclient_examples_storage_v1_storage_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +365,7 @@ func (x *GetObjectUrlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetObjectUrlResponse.ProtoReflect.Descriptor instead.
 func (*GetObjectUrlResponse) Descriptor() ([]byte, []int) {
-	return file_storage_v1_storage_proto_rawDescGZIP(), []int{6}
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetObjectUrlResponse) GetUri() string {
@@ -375,11 +375,11 @@ func (x *GetObjectUrlResponse) GetUri() string {
 	return ""
 }
 
-var File_storage_v1_storage_proto protoreflect.FileDescriptor
+var File_grpcclient_examples_storage_v1_storage_proto protoreflect.FileDescriptor
 
-const file_storage_v1_storage_proto_rawDesc = "" +
+const file_grpcclient_examples_storage_v1_storage_proto_rawDesc = "" +
 	"\n" +
-	"\x18storage/v1/storage.proto\x12\n" +
+	",grpcclient/examples/storage/v1/storage.proto\x12\n" +
 	"storage.v1\"\x1c\n" +
 	"\x06Object\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"D\n" +
@@ -401,22 +401,22 @@ const file_storage_v1_storage_proto_rawDesc = "" +
 	"\x0eStorageService\x12E\n" +
 	"\fCreateObject\x12\x1f.storage.v1.CreateObjectRequest\x1a\x12.storage.v1.Object(\x01\x12J\n" +
 	"\tGetObject\x12\x1c.storage.v1.GetObjectRequest\x1a\x1d.storage.v1.GetObjectResponse0\x01\x12Q\n" +
-	"\fGetObjectUrl\x12\x1f.storage.v1.GetObjectUrlRequest\x1a .storage.v1.GetObjectUrlResponseB+Z)github.com/lwbio/kit/storage/v1;storagev1b\x06proto3"
+	"\fGetObjectUrl\x12\x1f.storage.v1.GetObjectUrlRequest\x1a .storage.v1.GetObjectUrlResponseB?Z=github.com/lwbio/kit/grpcclient/examples/storage/v1;storagev1b\x06proto3"
 
 var (
-	file_storage_v1_storage_proto_rawDescOnce sync.Once
-	file_storage_v1_storage_proto_rawDescData []byte
+	file_grpcclient_examples_storage_v1_storage_proto_rawDescOnce sync.Once
+	file_grpcclient_examples_storage_v1_storage_proto_rawDescData []byte
 )
 
-func file_storage_v1_storage_proto_rawDescGZIP() []byte {
-	file_storage_v1_storage_proto_rawDescOnce.Do(func() {
-		file_storage_v1_storage_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_storage_v1_storage_proto_rawDesc), len(file_storage_v1_storage_proto_rawDesc)))
+func file_grpcclient_examples_storage_v1_storage_proto_rawDescGZIP() []byte {
+	file_grpcclient_examples_storage_v1_storage_proto_rawDescOnce.Do(func() {
+		file_grpcclient_examples_storage_v1_storage_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_grpcclient_examples_storage_v1_storage_proto_rawDesc), len(file_grpcclient_examples_storage_v1_storage_proto_rawDesc)))
 	})
-	return file_storage_v1_storage_proto_rawDescData
+	return file_grpcclient_examples_storage_v1_storage_proto_rawDescData
 }
 
-var file_storage_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
-var file_storage_v1_storage_proto_goTypes = []any{
+var file_grpcclient_examples_storage_v1_storage_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_grpcclient_examples_storage_v1_storage_proto_goTypes = []any{
 	(*Object)(nil),               // 0: storage.v1.Object
 	(*UploadMetadata)(nil),       // 1: storage.v1.UploadMetadata
 	(*CreateObjectRequest)(nil),  // 2: storage.v1.CreateObjectRequest
@@ -425,7 +425,7 @@ var file_storage_v1_storage_proto_goTypes = []any{
 	(*GetObjectUrlRequest)(nil),  // 5: storage.v1.GetObjectUrlRequest
 	(*GetObjectUrlResponse)(nil), // 6: storage.v1.GetObjectUrlResponse
 }
-var file_storage_v1_storage_proto_depIdxs = []int32{
+var file_grpcclient_examples_storage_v1_storage_proto_depIdxs = []int32{
 	1, // 0: storage.v1.CreateObjectRequest.metadata:type_name -> storage.v1.UploadMetadata
 	2, // 1: storage.v1.StorageService.CreateObject:input_type -> storage.v1.CreateObjectRequest
 	3, // 2: storage.v1.StorageService.GetObject:input_type -> storage.v1.GetObjectRequest
@@ -440,12 +440,12 @@ var file_storage_v1_storage_proto_depIdxs = []int32{
 	0, // [0:1] is the sub-list for field type_name
 }
 
-func init() { file_storage_v1_storage_proto_init() }
-func file_storage_v1_storage_proto_init() {
-	if File_storage_v1_storage_proto != nil {
+func init() { file_grpcclient_examples_storage_v1_storage_proto_init() }
+func file_grpcclient_examples_storage_v1_storage_proto_init() {
+	if File_grpcclient_examples_storage_v1_storage_proto != nil {
 		return
 	}
-	file_storage_v1_storage_proto_msgTypes[2].OneofWrappers = []any{
+	file_grpcclient_examples_storage_v1_storage_proto_msgTypes[2].OneofWrappers = []any{
 		(*CreateObjectRequest_Metadata)(nil),
 		(*CreateObjectRequest_Content)(nil),
 	}
@@ -453,17 +453,17 @@ func file_storage_v1_storage_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_storage_v1_storage_proto_rawDesc), len(file_storage_v1_storage_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_grpcclient_examples_storage_v1_storage_proto_rawDesc), len(file_grpcclient_examples_storage_v1_storage_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_storage_v1_storage_proto_goTypes,
-		DependencyIndexes: file_storage_v1_storage_proto_depIdxs,
-		MessageInfos:      file_storage_v1_storage_proto_msgTypes,
+		GoTypes:           file_grpcclient_examples_storage_v1_storage_proto_goTypes,
+		DependencyIndexes: file_grpcclient_examples_storage_v1_storage_proto_depIdxs,
+		MessageInfos:      file_grpcclient_examples_storage_v1_storage_proto_msgTypes,
 	}.Build()
-	File_storage_v1_storage_proto = out.File
-	file_storage_v1_storage_proto_goTypes = nil
-	file_storage_v1_storage_proto_depIdxs = nil
+	File_grpcclient_examples_storage_v1_storage_proto = out.File
+	file_grpcclient_examples_storage_v1_storage_proto_goTypes = nil
+	file_grpcclient_examples_storage_v1_storage_proto_depIdxs = nil
 }

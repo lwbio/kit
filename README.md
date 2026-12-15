@@ -5,12 +5,14 @@ Shared Go packages for Kratos v3 services. Use the package paths under
 
 | Packages | Purpose |
 | --- | --- |
-| `aip`, `gormquery`, `resourcename` | List parsing, cursor queries, and resource name generation |
+| `aip`, `aip/gormquery`, `resourcename` | List parsing, cursor queries, and resource name generation |
 | `validate`, `idem` | Protobuf validation and request idempotency |
+| `auth` | Bearer JWT verification and request identity |
 | `pubsub`, `scheduler` | RabbitMQ events and distributed scheduled jobs |
-| `grpcclient`, `stream` | Outbound gRPC and streaming helpers |
+| `grpcclient`, `stream` | Direct gRPC, transactional unary calls and streams |
+| `transaction`, `outbox` | Shared SQL transactions and durable background delivery |
 | `project` | Application identity and build version |
-| `storage/v1` | Example external gRPC contract for streaming file transfers |
+| [`grpcclient/examples/storage`](grpcclient/examples/storage/example.go) | Streaming upload and download with a shared gRPC client and an external storage service |
 
 Go packages, the resource name generator, and shared Proto sources are versioned
 together. When generating a consumer API, read `aip/list.proto`,
@@ -32,6 +34,108 @@ a disposable RabbitMQ instance. The Redis middleware integration cases in
 `idem` run when `TEST_REDIS_ADDR` points to a disposable Redis instance.
 
 
+## Authentication
+
+Create one verifier per issuer and API audience. Import
+`github.com/lwbio/kit/auth` and the Kratos gRPC and HTTP transports.
+
+```go
+verifier, err := auth.NewVerifier(auth.Config{
+    Issuer:   issuer,
+    Audience: apiAudience,
+    JWKSURL:  jwksURL,
+})
+if err != nil {
+    return err
+}
+authenticate := verifier.Server("/grpc.health.v1.Health/Check")
+grpcServer := grpc.NewServer(grpc.Middleware(authenticate))
+httpServer := http.NewServer(http.Middleware(authenticate))
+```
+
+Pass exact public operation names to `Server`. Public operations skip identity
+injection. In protected handlers, use `id, ok := auth.FromContext(ctx)` and
+read `id.UserID` when `ok` is true. This registration covers unary RPCs and
+Kratos HTTP handlers that invoke the middleware chain.
+
+For a trusted downstream that accepts the same access token, register
+`grpcclient.WithMiddleware(auth.Client())` on a kit client. With the Kratos
+gRPC transport, use these options directly:
+
+```go
+conn, err := grpc.NewClient(ctx,
+    grpc.WithEndpoint(endpoint),
+    grpc.WithTLSConfig(tlsConfig),
+    grpc.WithMiddleware(auth.Client()),
+    grpc.WithStreamInterceptor(auth.StreamClientInterceptor()),
+)
+```
+
+Pass the handler's context to each RPC. The client forwards only the bearer
+token verified by `Server`. Public and background calls without a verified
+identity get no automatic credentials. Explicit outgoing authorization
+metadata takes precedence. Register `Client` after any middleware that sets
+authorization headers. Avoid combining it with per-RPC credentials that
+also add authorization. The optional stream interceptor sends the token
+when opening a stream. The receiving service must verify it separately.
+
+Use an audience exclusive to API access tokens. The verifier checks RS256,
+`kid`, `iss`, `aud`, `exp`, nonempty `sub` (the user ID), and optional
+`nbf` and `iat` with zero clock skew. It does not distinguish token types
+sharing these claims. Configure a trusted HTTPS JWKS URL (HTTP is allowed on
+loopback). Keys are cached for five minutes. Rotate with a new key ID.
+Unknown IDs trigger an early refresh subject to a 30-second cooldown.
+
+### Event actors
+
+See [RunAuthenticatedOrders and RunOrderAudit](examples/kratosoutbox/example.go)
+for a complete publisher and subscriber pair using the transactional outbox.
+
+Register the two options independently on the publisher and subscriber:
+
+```go
+pubsub.WithPublisherMiddleware(auth.Publisher())
+pubsub.WithSubscriberMiddleware(auth.Subscriber())
+```
+
+Pass the handler context to `Publish` or `Append`. Both run the publisher
+middleware in registration order before sending or staging the event.
+Each middleware receives writable headers and calls `next(ctx, publication)`
+once or returns an error to abort. The outbox relay reuses stored headers.
+
+`auth.ActorFromContext(ctx)` returns the authenticated initiator on HTTP
+and unary gRPC requests. On messages it reads the actor restored from
+`x-user-id`. Follow-up events retain that ID across retries and dead-letter
+replay. Missing or malformed IDs yield no actor. The auth publisher copies
+only the ID. Treat the message actor as unverified audit metadata. It grants
+no permissions and supplies no credentials for downstream RPCs.
+
+## Choosing between direct gRPC, gRPC Outbox and Pubsub Outbox
+
+Does the caller need the result to proceed? If the work can wait until
+commit, decide who owns the next step.
+
+| Caller’s intent | Use | Order example |
+| --- | --- | --- |
+| I need the answer now. | Direct gRPC | Call `inventory.GetStock(ctx, req)` to display availability. |
+| I need a specific service to perform a command after commit. | [gRPC Outbox](#transactional-grpc) | Call `inventoryOutbox.ReserveStock(ctx, req)` to ask inventory to reserve stock. |
+| I want to announce a fact. Each subscriber decides how to react. | [Pubsub Outbox](#pubsub) | Call `publisher.Append(ctx, pb.Event_EVENT_ORDER_CREATED, event)` so audit, search and reporting can react independently. |
+
+Use `publisher.Publish` for immediate event publication. It bypasses the
+outbox, so rolling back a database transaction cannot retract the event.
+
+In the [orders and inventory example](#orders-and-inventory-example), one
+local transaction saves the order and stages both `ReserveStock` and
+`OrderCreated`. The two deliveries can happen in either order. A subscriber
+can receive `OrderCreated` while inventory is still pending. If shipping
+requires a reservation, wait for explicit confirmation from inventory.
+
+**A successful commit makes the tasks durable.** The gRPC relay marks a
+command delivered when the RPC succeeds. The AMQP relay uses broker
+confirmation and the configured routing policy. It does not wait for
+subscriber handlers. Both paths can redeliver, so make handlers idempotent
+and plan how to handle permanent failures.
+
 ## Pubsub
 
 Each event owns a durable topic exchange. Each event/subscription pair owns one
@@ -40,12 +144,10 @@ and subscription ID. Replicas of the same event subscription compete for that
 queue. Different subscriptions each receive a copy. The namespace defaults to
 empty; there is no project component.
 
-Declare publisher events before starting that Publisher, so exchanges exist before
-its first publication. Subscribers declare queues and bindings, never event
-exchanges. A subscriber started first waits with backoff for missing exchanges;
-`Start` returns only after bindings and consumers are ready. Its startup context
-can cancel that wait. Other declaration errors, including incompatible queue
-parameters, fail startup.
+The publisher declares each exchange on first use. Use `WithEvents` to declare
+exchanges before the first publication. Subscribers declare queues and bindings.
+A missing exchange fails Subscriber.Start, so provision it with the publisher
+before starting subscribers.
 
 ```go
 // Put this definition in code shared by publisher and subscriber.
@@ -71,13 +173,13 @@ if err := subscriber.Subscribe(audit.HandleCreated, created,
 if err := subscriber.Subscribe(search.HandleCreated, created,
     pubsub.WithSubscription("search"),
     pubsub.WithBindingKeys("tenant.*")); err != nil { return err }
-// Manual lifecycle: start the publisher first, or start both concurrently.
+// Manual lifecycle: start the publisher first.
 if err := publisher.Start(ctx); err != nil { return err }
 if err := subscriber.Start(ctx); err != nil {
     _ = publisher.Stop(context.Background())
     return err
 }
-// Alternatively register both with kratos.Server(publisher, subscriber),
+// For existing exchanges, register both with kratos.Server(publisher, subscriber),
 // and let Kratos own their Start/Stop; do not also start them manually.
 id, err := publisher.Publish(ctx, created, event,
     pubsub.WithRoutingKey("tenant.example"),
@@ -92,14 +194,13 @@ can change resource identities; explicit IDs preserve them across refactors.
 
 `New(url, opts...)` takes only the required RabbitMQ URL as a positional argument.
 Runtime owns the connection, shared confirm-channel pool, and reconnects. It has
-no public Start/Stop and is not a Kratos transport.Server. Its options are `WithPublishConcurrency`,
+no public Start/Stop and is not a Kratos transport.Server. Its options are `WithPublishConcurrency` (default 2),
 `WithTracing`, `WithLogger`, and `WithMeterProvider`; these configure resources
 and shared observability dependencies, not event or handler policy.
 
-Publisher owns its event registry, exchange declarations, encoding, message IDs,
-and publish outcomes. Use `WithEvents` (or `Publisher.Register` before startup)
-and `WithPublishTimeout` on `NewPublisher`. Each publisher's registry is local;
-an event registered on another publisher does not authorize publishing it here.
+Publisher owns exchange declarations, encoding, message IDs and publish outcomes.
+`WithEvents` and `Publisher.Register` select exchanges to declare at startup.
+Other events are declared on demand. `WithPublishTimeout` bounds sends.
 
 Subscriber owns subscriptions, queue declarations, consumption, acknowledgements,
 retry/dead-letter transfers, replay, and consumer recovery. Use
@@ -113,11 +214,10 @@ namespaces can share a Runtime.
 
 Publisher and Subscriber each implement Kratos `transport.Server`, with their
 own `Start`, `Stop`, `State`, and `LastError`. Starting one never starts another.
-Publisher.Start waits for its exchange declarations; Subscriber.Start waits for
-its own bindings and consumers. A subscriber can wait for missing exchanges
-while a publisher starts concurrently on the same Runtime. When manually
-starting both, start the publisher first or start them concurrently. Do not wait
-synchronously for Subscriber.Start before starting its publisher.
+Publisher.Start waits for initial declarations in direct mode. With Outbox
+enabled, it starts the connection in the background. Check `Publisher.State()`
+for `Ready` before relying on predeclared exchanges. Subscriber.Start waits for
+its own bindings and consumers.
 
 The first active object acquires the shared connection; the last object to stop
 releases and closes it. A stopped subscriber does not prevent other publishers
@@ -176,9 +276,9 @@ acknowledge the original dead-letter delivery after replay succeeds. Malformed
 messages must be repaired before replay. Replay requires a locally registered
 group and event and bypasses topic filtering.
 
-Each instance defaults to one worker and prefetch 16. `WithConcurrency` changes
+Each instance defaults to one worker and prefetch 4. `WithConcurrency` changes
 both limits. `Subscriber.Stop` drains handlers until its context deadline or
-`WithShutdownTimeout` (default 30s), then closes consumer channels
+`WithShutdownTimeout` (default 15s), then closes consumer channels
 to release unacknowledged deliveries. Offline queues retain messages; new subscriptions do
 not receive historical events.
 
@@ -197,3 +297,251 @@ move `WithShutdownTimeout` there as well. Wrap constructor event lists with
 Subscriber Start/Stop calls, or register both upper-level objects with Kratos.
 Read State/LastError from the object whose readiness matters. These lifecycle
 changes preserve the existing event exchanges and event/subscription queue names.
+
+## Request idempotency
+
+Register `idem.Server` once after authentication. It automatically handles
+unary protobuf requests implementing `GetRequestId() string` across all RPCs.
+Missing or empty IDs pass through. A nonempty ID must be a hyphenated UUIDv4.
+Reuse it only for retries of the same operation with the same arguments.
+
+Handlers can read the ID, operation and fingerprint from
+`idem.RequestFromContext(ctx)` in either storage mode. Only SQL mode
+automatically uses this identity in `idem.ExecTransaction`.
+
+- `idem.Server(redisClient)` claims the ID before calling the handler and
+  replays the stored response on a successful retry. Use `idem.WithStore`
+  to supply a custom response store.
+- `idem.Server(nil)` puts the request identity in the context. Pass that
+  context to **one** `idem.ExecTransaction` per command to persist the
+  idempotency record with the business writes. A plain database transaction
+  skips this check. Run `idem.Migrate` before startup.
+
+SQL replay returns `idem.ErrIdempotencyReplayed`. Treat it as success for
+empty responses. To restore a result, pass
+`idem.WithIdempotency(idem.RequestFromContext(ctx), &result)` to
+`idem.ExecTransaction` and return the restored result on replay.
+
+## Transactions and Outbox
+
+Use the adapter for the application's existing pool. All three implement
+`transaction.Manager` for MySQL 8 and PostgreSQL. The business interface
+`transaction.Transaction` only requires `ExecTx`.
+
+| Adapter import | Constructor | Repository access |
+| --- | --- | --- |
+| `github.com/lwbio/kit/transaction/gorm` | `gormtx.New(db)` | `tx.DB(ctx)` |
+| `github.com/lwbio/kit/transaction/ent` | `enttx.New(pool, transaction.PostgreSQL, client, client.BeginTx)` | `tx.Client(ctx)` |
+| `github.com/lwbio/kit/transaction/sql` | `sqltx.New(pool, transaction.MySQL)` | `tx.ExecContext(ctx, ...)` and `tx.QueryContext(ctx, ...)` |
+
+Generate Ent with `--feature sql/execquery` and supply the pool backing the
+client. Pass the callback context to each repository. Outbox accepts
+`transaction.Database` and executes SQL inside that scope. Calling ExecContext
+or QueryContext outside an active transaction returns `ErrTransactionRequired`.
+`idem.ExecTransaction` uses the full Manager to open and commit its own scope.
+Nested calls on one
+manager reuse the transaction. A nested error marks it for rollback even when
+the caller ignores the error. A foreign or expired transaction is rejected.
+`transaction.AfterCommit` runs callbacks after the outer commit. Use
+`transaction.WithReadOnly()` and `transaction.WithIsolation(level)` on ExecTx.
+
+Run schema creation explicitly during deployment. The initial schemas target
+fresh tables named `outbox_messages` and `idempotency_records`.
+
+```go
+tx, err := gormtx.New(db)
+if err != nil { return err }
+if err := outbox.Migrate(ctx, tx); err != nil { return err }
+if err := idem.Migrate(ctx, tx); err != nil { return err }
+
+publisher, err := pubsub.NewPublisher(r,
+    pubsub.WithEvents(created),
+    pubsub.WithOutbox(tx),
+)
+if err != nil { return err }
+
+return tx.ExecTx(ctx, func(ctx context.Context) error {
+    if err := tx.DB(ctx).Create(todo).Error; err != nil { return err }
+    _, err := publisher.Append(ctx, created, event,
+        pubsub.WithRoutingKey("tenant.example"), pubsub.WithErrorOnUnroutable())
+    return err
+})
+```
+
+The [Kratos example](examples/kratosoutbox/example.go) embeds
+`*gormtx.Manager` in Data and uses `idem.ExecTransaction` at the outermost
+level. A replay skips both the business write and the appended event.
+
+Register the publisher with `kratos.Server(api, publisher)`. Publish sends
+directly. Append needs an active transaction and accepts string headers.
+It works before Start, after Stop and while RabbitMQ is offline. An unroutable
+message logs a warning and counts as delivered by default. With
+`WithErrorOnUnroutable()`, Publish returns an error and the relay retries an
+appended message until the failure limit.
+
+Each publisher claims AMQP records for one destination (default `default`).
+Pass `pubsub.WithDestinationName(name)` to NewPublisher for each distinct
+cluster or namespace sharing a table. Replicas share the same name.
+Pass `outbox.WithWriteOnly()` or `outbox.WithRelayOnly()` inside WithOutbox
+to split writing and delivery across deployments. Both allow direct Publish.
+
+### Transactional gRPC
+
+Use a normal generated client when the caller needs the reply. For a command
+that can run after commit, opt in on the method in your service definition.
+
+```proto
+import "grpcclient/options.proto";
+import "google/protobuf/empty.proto";
+
+message ReserveStockRequest {
+  string request_id = 1;
+  string order_id = 2;
+  string sku_id = 3;
+  int32 quantity = 4;
+}
+
+service InventoryService {
+  rpc ReserveStock(ReserveStockRequest) returns (google.protobuf.Empty) {
+    option (kit.grpcclient.v1.outbox) = true;
+  }
+}
+```
+
+Run `make install-grpc-outbox` in this checkout. Put the Go binary directory
+on PATH and make the kit module root available for proto imports. Add this
+entry to the Buf v2 plugins list alongside `protoc-gen-go` and
+`protoc-gen-go-grpc`, matching their output paths.
+
+```yaml
+  - local: protoc-gen-go-grpc-outbox
+    out: .
+    opt: paths=source_relative
+```
+
+The plugin generates `*_grpc_outbox.pb.go` for annotated unary methods. Each
+request needs a singular string `request_id` outside a oneof. The generated
+code uses the full method constants from the regular gRPC bindings.
+
+```go
+client, err := grpcclient.New(
+    grpcclient.WithDestinationName("inventory"),
+    grpcclient.WithEndpoint("inventory.example.com:443"),
+    grpcclient.WithOutbox(tx),
+)
+if err != nil { return err }
+stock := pb.NewInventoryServiceOutboxClient(client)
+
+return tx.ExecTx(ctx, func(ctx context.Context) error {
+    if err := tx.DB(ctx).Create(order).Error; err != nil { return err }
+    _, err := stock.ReserveStock(ctx, &pb.ReserveStockRequest{
+        OrderId: order.ID, SkuId: order.SKU, Quantity: order.Quantity,
+    })
+    return err
+})
+```
+
+Register the shared client once with `kratos.Server(api, client)`. The call
+above returns a task ID and an append error. Only the outer commit makes the
+task durable. The relay discards the RPC response. Use
+`pb.NewInventoryServiceClient(client)` for immediate calls. Direct unary calls
+default to 3 seconds, streams use the caller's context, and the outbox owns
+the delivery deadline. TLS is on by default. Use `WithInsecure()` for local
+plaintext or `WithConn(conn)` to borrow a connection. Both direct endpoints
+and borrowed connections accept an omitted or empty service name. For Kratos
+discovery, pair `WithDiscovery(registry)` with `WithServiceName("inventory")`
+instead of an endpoint. Stop drains calls and closes only owned connections.
+Owned clients default to round_robin and disable configured gRPC retries.
+Borrowed connections retain their interceptors and retry policy.
+
+Append copies the request, fills a missing UUIDv4 and runs Protovalidate.
+Each call needs its own ID, unique across the table. Retries reuse the same
+ID. Multiple calls in one transaction can share an OpenTelemetry trace.
+The default body limit is 1 MiB. Adjust it with `outbox.WithMaxBodyBytes`
+and check the receiver's size limit too.
+
+Use `grpcclient.WithForwardMetadata("x-tenant")` to persist selected values.
+Explicit `grpcclient.WithMetadata(md)` overrides outgoing, incoming and Kratos
+request headers in that order. Authorization, cookies and trace headers are
+reserved. Supply fresh service credentials with `WithPerRPCCredentials`.
+`WithMiddleware` applies to direct unary calls. `WithDeliveryMiddleware`
+receives serialized request bytes during delivery.
+
+The `grpc` route uses `WithDestinationName` when set, then `WithServiceName`,
+then `default`. When multiple gRPC targets share one table, give each a
+distinct, stable destination so workers only claim their own tasks. For
+separate deployments, use `outbox.WithWriteOnly()` without an endpoint on
+the writer and `outbox.WithRelayOnly()` with an endpoint on the worker.
+Use the same database and route. The worker needs no application protobuf
+bindings. Keep old RPC methods compatible until their queued calls drain.
+
+Unavailable endpoints pause claims or retry without spending the failure
+budget. InvalidArgument and AlreadyExists are permanent by default.
+DeadlineExceeded consumes a retry. Customize with `WithErrorClassifier`
+and return `DeliveryDefault` for unhandled cases. Inspect dead tasks and use
+`client.Requeue(ctx, id)` after correcting the cause.
+
+#### Orders and inventory example
+
+[RunOrders and RunInventory](examples/kratosoutbox/example.go) start separate
+Kratos services. Run `idem.Migrate` on each database and `outbox.Migrate`
+on the orders database. Create the business tables on their respective
+databases and seed the inventory row.
+
+```sql
+-- Orders
+CREATE TABLE orders (id VARCHAR(64) PRIMARY KEY, sku_id VARCHAR(64), quantity INT);
+-- Inventory
+CREATE TABLE inventory (sku_id VARCHAR(64) PRIMARY KEY, quantity INT);
+INSERT INTO inventory VALUES ('sku-1', 10);
+```
+
+Start the inventory service on 127.0.0.1:9001 and pass that address to
+RunOrders. To include the initiating user, start `RunAuthenticatedOrders`
+instead with an additional `auth.Config{Issuer: issuer, Audience: apiAudience,
+JWKSURL: jwksURL}` argument. Send `authorization: Bearer <access-token>` as
+gRPC metadata on CreateOrder. Use loopback or a trusted TLS proxy.
+
+After the publisher declares the OrderCreatedEvent exchange, start
+`RunOrderAudit(ctx, rabbitURL)` in another process using the same broker.
+It binds `orders.created` and logs `order_id` plus `actor_user_id` when present.
+The example retries unroutable
+events. Call CreateOrder with a UUIDv4 request_id, a new order_id, sku_id
+`sku-1` and quantity 3. Repeating the same request leaves 7 units in stock.
+
+The order, event and RPC task commit together. The two deliveries run
+independently and may arrive in either order. An accepted order can still
+fail inventory reservation. The example leaves business compensation to
+the application. The inventory service commits its idempotency record with
+the stock update so a lost reply can safely trigger a replay. SQL and Redis
+idempotency default to 30 days. Use `idem.WithRetention` for SQL and
+`idem.WithRedisRetention` for Redis. Keep the replay window long enough
+for manual recovery as well as automated retries.
+
+### Custom transports
+
+```go
+route := outbox.Route{Transport: "webhook", Destination: "billing"}
+box, err := outbox.New(tx, route, transport, outbox.WithConcurrency(2))
+if err != nil { return err }
+```
+
+Supply a transport implementing `Deliver(context.Context, outbox.Message) error`.
+An optional `Ready() bool` pauses claims during outages. Register the box
+as a Kratos server or call Start and Stop directly. Append inside ExecTx.
+Each task has a unique message ID, generated when omitted. Retries reuse it.
+A valid OpenTelemetry trace is persisted and restored for every delivery
+attempt. AMQP maps the trace ID to CorrelationId.
+
+The default relay claims up to two messages with two workers. Commit wakes
+local workers immediately. A 30-second scan covers external writes and missed
+wakeups. Each attempt has a 10-second delivery timeout and 60-second lease.
+Expired leases allow redelivery, so consumers should deduplicate by message ID.
+Infrastructure errors preserve the failure budget. Other retryable failures
+back off from 10 seconds to 10 minutes with jitter. The tenth failure or a
+permanent error moves the task to dead. Requeue resets its failure budget.
+Every six hours cleanup removes up to 100 delivered messages older than
+**30 days** per route. Configure retention with `outbox.WithRetention`.
+
+Set `PUBSUB_TEST_MYSQL_DSN` (with `parseTime=true`) and `PUBSUB_TEST_AMQP_URL`
+to disposable instances for `go test -race ./pubsub`.

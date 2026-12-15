@@ -15,11 +15,17 @@ import (
 
 	kratosTransport "github.com/go-kratos/kratos/v3/transport"
 	"github.com/google/uuid"
+	"github.com/lwbio/kit/idem"
 	v1 "github.com/lwbio/kit/internal/testpb"
+	"github.com/lwbio/kit/outbox"
 	"github.com/lwbio/kit/pubsub/internal/protocol"
 	"github.com/lwbio/kit/pubsub/internal/topology"
+	"github.com/lwbio/kit/transaction"
+	"github.com/lwbio/kit/transaction/gorm"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel/trace"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 func TestEventContractAndMetadata(t *testing.T) {
@@ -189,7 +195,7 @@ func TestBrokerDeliveryRecoveryAndDrain(t *testing.T) {
 	}
 	publish := func(eventID string, extra ...PublishOption) {
 		t.Helper()
-		opts := append([]PublishOption{WithMessageID(eventID), WithCorrelationID("correlation"), WithHeaders(amqp.Table{"tenant": "example"})}, extra...)
+		opts := append([]PublishOption{WithMessageID(eventID), WithHeaders(amqp.Table{"tenant": "example"})}, extra...)
 		if id, err := publisher.Publish(ctx, v1.Event_EVENT_ITEM_CREATED, &v1.ItemCreatedEvent{Id: eventID}, opts...); err != nil || id != eventID {
 			t.Fatalf("publish %s: %s %v", eventID, id, err)
 		}
@@ -209,7 +215,7 @@ func TestBrokerDeliveryRecoveryAndDrain(t *testing.T) {
 	}
 	publish("retry")
 	m := receive("retry")
-	if m.Attempt != 1 || m.CorrelationID != "correlation" || m.Headers["tenant"] != "example" {
+	if m.Attempt != 1 || m.Headers["tenant"] != "example" {
 		t.Fatalf("retry metadata lost: %+v", m)
 	}
 	for id, reason := range map[string]string{"permanent": "permanent_error", "exhaust": "retries_exhausted"} {
@@ -278,7 +284,7 @@ func TestBrokerDeliveryRecoveryAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	traced := receive("trace")
-	if !strings.Contains(traced.Headers["traceparent"].(string), traceID.String()) {
+	if traced.CorrelationID != traceID.String() || !strings.Contains(traced.Headers["traceparent"].(string), traceID.String()) {
 		t.Fatal("trace propagation lost")
 	}
 	publish("drain")
@@ -479,13 +485,6 @@ func TestBrokerConsumerGroupsAndStartupOrder(t *testing.T) {
 		return s
 	}
 	first := newRuntime()
-	subscriber := addAudit(first)
-	started := make(chan error, 1)
-	go func() { started <- subscriber.Start(ctx) }()
-	eventually(t, ctx, func() bool { return subscriber.LastError() != nil })
-	if subscriber.State() != Starting {
-		t.Fatalf("subscriber ready without exchange: %s", subscriber.State())
-	}
 	producer := first
 	publisher, err := NewPublisher(producer, WithEvents(created, deleted), WithNamespace(ns))
 	if err != nil {
@@ -495,13 +494,9 @@ func TestBrokerConsumerGroupsAndStartupOrder(t *testing.T) {
 	if err := publisher.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-started:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	subscriber := addAudit(first)
+	if err := subscriber.Start(ctx); err != nil {
+		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
 		r := newRuntime()
@@ -756,7 +751,7 @@ func TestBrokerModuleOwnershipAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	emptyPublisher, err := NewPublisher(r, WithNamespace(namespace+"_a"))
+	emptyPublisher, err := NewPublisher(r, WithNamespace(namespace+"_lazy"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,8 +767,8 @@ func TestBrokerModuleOwnershipAndShutdown(t *testing.T) {
 	if err := subscriberA.SubscribeRaw(stableRawHandler, event); err == nil {
 		t.Fatal("subscription accepted after Start")
 	}
-	if _, err := emptyPublisher.Publish(ctx, event, &v1.ItemCreatedEvent{}); err == nil {
-		t.Fatal("one publisher borrowed another's event registration")
+	if _, err := emptyPublisher.Publish(ctx, event, &v1.ItemCreatedEvent{}, WithErrorOnUnroutable()); !errors.Is(err, ErrUnroutable) {
+		t.Fatalf("lazy declaration: %v", err)
 	}
 	for i, p := range []*Publisher{publisherA, publisherB} {
 		id := []string{"a", "b"}[i]
@@ -781,6 +776,7 @@ func TestBrokerModuleOwnershipAndShutdown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_ = ch.ExchangeDelete(protocol.Exchange(namespace+"_lazy", eventID), false, false)
 	receive := func(c <-chan string, expected string) {
 		t.Helper()
 		select {
@@ -883,11 +879,10 @@ func TestBrokerStartFailureStopRaceAndRuntimeReuse(t *testing.T) {
 		return s
 	}
 	failed := makeWaiting("deadline")
-	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
-	err = failed.Start(short)
-	stop()
-	if !errors.Is(err, context.DeadlineExceeded) || failed.State() != Closed || failed.LastError() == nil {
-		t.Fatalf("startup deadline: %s %v", failed.State(), err)
+	err = failed.Start(ctx)
+	var brokerErr *amqp.Error
+	if !errors.As(err, &brokerErr) || brokerErr.Code != 404 || failed.State() != Closed || failed.LastError() == nil {
+		t.Fatalf("missing exchange: %s %v", failed.State(), err)
 	}
 	if err := failed.Start(ctx); err == nil {
 		t.Fatal("failed object restarted")
@@ -898,7 +893,7 @@ func TestBrokerStartFailureStopRaceAndRuntimeReuse(t *testing.T) {
 	waiting := makeWaiting("stop-race")
 	started := make(chan error, 1)
 	go func() { started <- waiting.Start(ctx) }()
-	eventually(t, ctx, func() bool { return waiting.State() == Starting && waiting.LastError() != nil })
+	eventually(t, ctx, func() bool { return waiting.State() != Created })
 	// Concurrent stops must release the usage exactly once.
 	stopped := make(chan error, 2)
 	for i := 0; i < 2; i++ {
@@ -1148,5 +1143,139 @@ func TestBrokerPublisherDrainsOnlyOwnCalls(t *testing.T) {
 	unblock()
 	if _, err := publishers[2].Publish(ctx, event, &v1.ItemCreatedEvent{}); err != nil {
 		t.Fatalf("setup cancellation affected peer: %v", err)
+	}
+}
+
+func TestBrokerTransactionalPublishing(t *testing.T) {
+	dsn, url := os.Getenv("PUBSUB_TEST_MYSQL_DSN"), os.Getenv("PUBSUB_TEST_AMQP_URL")
+	if dsn == "" || url == "" {
+		t.Skip("requires disposable MySQL and RabbitMQ instances")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := gorm.Open(mysql.Open(dsn))
+	check(err)
+	pool, err := db.DB()
+	check(err)
+	defer pool.Close()
+	tx, err := gormtx.New(db)
+	check(err)
+	check(outbox.Migrate(ctx, tx))
+	check(idem.Migrate(ctx, tx))
+	check(db.Exec("CREATE TABLE IF NOT EXISTS kit_items (id VARCHAR(64) PRIMARY KEY) ENGINE=InnoDB").Error)
+
+	runtime, err := New(url)
+	check(err)
+	name := "tx_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	event := v1.Event_EVENT_ITEM_CREATED
+	publisher, err := NewPublisher(runtime, WithNamespace(name), WithDestinationName(name), WithOutbox(tx, outbox.WithMaxFailures(2)))
+	check(err)
+	defer publisher.Stop(context.Background())
+	other, err := NewPublisher(runtime, WithDestinationName(name+"_other"), WithOutbox(tx, outbox.WithWriteOnly()))
+	check(err)
+	defer other.Stop(context.Background())
+	payload := &v1.ItemCreatedEvent{Id: name}
+	if _, err := publisher.Append(ctx, event, payload); !errors.Is(err, ErrTransactionRequired) {
+		t.Fatal(err)
+	}
+	write := func(ctx context.Context) error {
+		if err := tx.DB(ctx).Exec("INSERT INTO kit_items(id) VALUES (?)", name).Error; err != nil {
+			return err
+		}
+		_, err := publisher.Append(ctx, event, payload, WithMessageID(name), WithRoutingKey("items.created"), WithErrorOnUnroutable())
+		return err
+	}
+	err = tx.ExecTx(ctx, func(ctx context.Context) error {
+		if err := write(ctx); err != nil {
+			return err
+		}
+		_ = tx.ExecTx(ctx, func(context.Context) error { return errors.New("inner failure") })
+		return nil
+	})
+	if !errors.Is(err, transaction.ErrRollbackOnly) {
+		t.Fatal(err)
+	}
+	req := idem.Request{ID: uuid.NewString(), Operation: "Create", Fingerprint: name}
+	check(idem.ExecTransaction(ctx, tx, write, idem.WithIdempotency(req, nil)))
+	if err := idem.ExecTransaction(ctx, tx, write, idem.WithIdempotency(req, nil)); !errors.Is(err, idem.ErrIdempotencyReplayed) {
+		t.Fatal(err)
+	}
+	check(tx.ExecTx(ctx, func(ctx context.Context) error {
+		_, err := other.Append(ctx, event, payload, WithMessageID(name+"_other"))
+		return err
+	}))
+	// An expired processing lease must be reclaimed by the matching relay only.
+	check(db.Exec("UPDATE outbox_messages SET status=1,attempt_count=1,locked_until=UTC_TIMESTAMP(3) WHERE message_id=?", name).Error)
+	conn, err := amqp.Dial(url)
+	check(err)
+	defer conn.Close()
+	ch, err := conn.Channel()
+	check(err)
+	defer ch.Close()
+	exchange := protocol.Exchange(name, "kit.testing.v1.ItemCreatedEvent")
+	check(ch.ExchangeDeclare(exchange, "topic", true, false, false, false, nil))
+	defer ch.ExchangeDelete(exchange, false, false)
+	queue, err := ch.QueueDeclare("", false, true, true, false, nil)
+	check(err)
+	check(ch.QueueBind(queue.Name, "items.created", exchange, false, nil))
+	check(publisher.Start(ctx))
+	eventually(t, ctx, func() bool { return publisher.State() == Ready })
+	check(tx.ExecTx(ctx, func(ctx context.Context) error {
+		if _, err := publisher.Append(ctx, event, payload, WithMessageID(name+"_ignore")); err != nil {
+			return err
+		}
+		_, err := publisher.Append(ctx, event, payload, WithMessageID(name+"_strict"), WithErrorOnUnroutable())
+		return err
+	}))
+	eventually(t, ctx, func() bool {
+		msg, ok, err := ch.Get(queue.Name, true)
+		check(err)
+		if ok && msg.MessageId != name {
+			t.Fatalf("unexpected message %q", msg.MessageId)
+		}
+		return ok
+	})
+	status := func(id string, want outbox.Status, attempts int) bool {
+		var count int
+		check(pool.QueryRowContext(ctx, "SELECT COUNT(*) FROM outbox_messages WHERE message_id=? AND status=? AND attempt_count=?", name+id, want, attempts).Scan(&count))
+		return count == 1
+	}
+	eventually(t, ctx, func() bool {
+		return status("", outbox.StatusDelivered, 2) && status("_ignore", outbox.StatusDelivered, 1) && status("_strict", outbox.StatusDead, 2)
+	})
+	if !status("_other", outbox.StatusPending, 0) {
+		t.Fatal("claimed another destination")
+	}
+	check(publisher.Stop(ctx))
+	check(tx.ExecTx(ctx, func(ctx context.Context) error {
+		_, err := publisher.Append(ctx, event, payload, WithMessageID(name+"_after"))
+		return err
+	}))
+	offlineRuntime, err := New("amqp://127.0.0.1:1")
+	check(err)
+	offline, err := NewPublisher(offlineRuntime, WithDestinationName(name), WithOutbox(tx))
+	check(err)
+	defer offline.Stop(context.Background())
+	check(offline.Start(ctx))
+	eventually(t, ctx, func() bool { return offline.LastError() != nil })
+	if _, err := offline.Publish(ctx, event, payload); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+	check(tx.ExecTx(ctx, func(ctx context.Context) error {
+		_, err := offline.Append(ctx, event, payload, WithMessageID(name+"_offline"))
+		return err
+	}))
+	check(offline.Stop(ctx))
+	if !status("_offline", outbox.StatusPending, 0) {
+		t.Fatal("offline relay claimed a message")
+	}
+	if !status("_after", outbox.StatusPending, 0) {
+		t.Fatal("post-stop append failed")
 	}
 }

@@ -24,10 +24,6 @@ const (
 	operationDeleteItem = "/kit.testing.v1.ItemService/DeleteItem"
 )
 
-func redisPolicy(store Store) middleware.Middleware {
-	return newServer(store, WithOperations(operationCreateItem, operationUpdateItem, operationDeleteItem))
-}
-
 type operationTransport struct {
 	transport.Transporter
 	operation string
@@ -92,7 +88,7 @@ func TestRedisIdempotencyMiddleware(t *testing.T) {
 			if failure == "finish" {
 				store.finishErr = errors.New("offline")
 			}
-			svc := redisPolicy(store)
+			svc := newServer(store)
 			request := &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "once"}, RequestId: uuid.NewString()}
 			calls := 0
 			ctx, cancel := context.WithCancel(operationContext(context.Background(), operationCreateItem))
@@ -164,7 +160,7 @@ func TestRedisIdempotencyMiddleware(t *testing.T) {
 }
 func TestRedisIdempotencyConcurrentAndValidation(t *testing.T) {
 	store := &requestStoreFake{}
-	svc := redisPolicy(store)
+	svc := newServer(store)
 	entered, release := make(chan struct{}), make(chan struct{})
 	handler := svc(func(ctx context.Context, req any) (any, error) {
 		close(entered)
@@ -197,7 +193,7 @@ func TestRedisIdempotencyConcurrentAndValidation(t *testing.T) {
 		t.Fatalf("double claim: %v", err)
 	}
 	// No ID works without Redis and never requires a stored response.
-	svc = redisPolicy(nil)
+	svc = newServer(nil)
 	request.RequestId = ""
 	if _, err := svc(func(context.Context, any) (any, error) { return &v1.Item{}, nil })(operationContext(context.Background(), operationCreateItem), request); err != nil {
 		t.Fatal(err)
@@ -206,7 +202,7 @@ func TestRedisIdempotencyConcurrentAndValidation(t *testing.T) {
 
 func TestIdempotencyMarkerDoesNotBypassAnotherCommand(t *testing.T) {
 	store := &requestStoreFake{}
-	svc := redisPolicy(store)
+	svc := newServer(store)
 	child := &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "child"}, RequestId: uuid.NewString()}
 	parent := &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "parent"}, RequestId: uuid.NewString()}
 	handler := svc(func(ctx context.Context, req any) (any, error) {
@@ -221,7 +217,14 @@ func TestIdempotencyPackageDefaults(t *testing.T) {
 	store := &requestStoreFake{}
 	request := &v1.CreateItemRequest{Parent: "projects/default", RequestId: uuid.NewString(), Item: &v1.Item{Title: "once"}}
 	calls := 0
-	handler := newServer(store, WithOperations(operationCreateItem), WithFinalizeTimeout(time.Second))(func(ctx context.Context, req any) (any, error) {
+	handler := newServer(store, WithFinalizeTimeout(time.Second))(func(ctx context.Context, req any) (any, error) {
+		identity := RequestFromContext(ctx)
+		if identity.ID != request.RequestId || identity.Operation != operationCreateItem || identity.Fingerprint == "" {
+			t.Fatalf("incorrect Redis identity: %+v", identity)
+		}
+		if requestContextFrom(ctx).transactional {
+			t.Fatal("Redis request also enabled SQL replay")
+		}
 		calls++
 		return &v1.Item{Name: uuid.NewString(), Title: "once"}, nil
 	})
@@ -251,7 +254,7 @@ func TestIdempotencyPackageDefaults(t *testing.T) {
 func TestIdempotencyTransportAndRequestImmutability(t *testing.T) {
 	store := &requestStoreFake{}
 	calls := 0
-	handler := newServer(store, WithOperations(operationCreateItem, operationUpdateItem))(func(context.Context, any) (any, error) {
+	handler := newServer(store)(func(context.Context, any) (any, error) {
 		calls++
 		return &v1.Item{}, nil
 	})
@@ -281,34 +284,19 @@ func TestIdempotencyTransportAndRequestImmutability(t *testing.T) {
 	}
 }
 
-func TestIdempotencyAllowlist(t *testing.T) {
-	for _, scenario := range []string{"empty", "outside", "missing-id"} {
-		t.Run(scenario, func(t *testing.T) {
-			store := &requestStoreFake{claimErr: errors.New("must not access Redis")}
-			req := &v1.CreateItemRequest{Parent: "projects/default", RequestId: uuid.NewString()}
-			var opts []Option
-			switch scenario {
-			case "outside":
-				opts = []Option{WithOperations(operationDeleteItem)}
-			case "missing-id":
-				opts = []Option{WithOperations(operationCreateItem)}
-				req.RequestId = ""
-			}
-			calls := 0
-			handler := newServer(store, opts...)(func(_ context.Context, got any) (any, error) {
-				calls++
-				if got != req {
-					t.Fatal("pass-through changed request")
-				}
-				return &v1.Item{}, nil
-			})
-			if _, err := handler(operationContext(context.Background(), operationCreateItem), req); err != nil || calls != 1 || store.claims != 0 {
-				t.Fatalf("pass-through: calls=%d claims=%d err=%v", calls, store.claims, err)
-			}
+func TestIdempotencyRequestIDDetection(t *testing.T) {
+	for _, req := range []any{&v1.CreateItemRequest{}, &v1.GetItemRequest{}} {
+		store := &requestStoreFake{claimErr: errors.New("must not access Redis")}
+		handler := newServer(store)(func(_ context.Context, got any) (any, error) {
+			return got, nil
 		})
+		got, err := handler(context.Background(), req)
+		if err != nil || got != req || store.claims != 0 {
+			t.Fatalf("pass-through %T: got=%v claims=%d err=%v", req, got, store.claims, err)
+		}
 	}
 	store := &requestStoreFake{}
-	handler := newServer(store, WithOperations(operationCreateItem))(func(context.Context, any) (any, error) {
+	handler := newServer(store)(func(context.Context, any) (any, error) {
 		t.Fatal("invalid ID executed")
 		return nil, nil
 	})
@@ -337,7 +325,7 @@ func TestIdempotencyFingerprintKeepsMaskOrder(t *testing.T) {
 
 func TestRedisReplay(t *testing.T) {
 	store := &requestStoreFake{}
-	svc := redisPolicy(store)
+	svc := newServer(store)
 	calls := 0
 	handler := svc(func(context.Context, any) (any, error) { calls++; return &v1.Item{Title: "saved"}, nil })
 	req := &v1.UpdateItemRequest{Item: &v1.Item{Name: uuid.NewString(), Title: "saved"}, RequestId: uuid.NewString()}
@@ -369,7 +357,7 @@ func TestServerRedisClientAndPrefix(t *testing.T) {
 	ctx := operationContext(context.Background(), operationCreateItem)
 	defer client.Del(ctx, prefix+req.RequestId)
 	calls, optionCalls := 0, 0
-	mw := Server(client, WithPrefix(prefix), WithOperations(operationCreateItem), func(*options) { optionCalls++ })
+	mw := Server(client, WithPrefix(prefix), func(*options) { optionCalls++ })
 	handler := mw(func(context.Context, any) (any, error) {
 		calls++
 		return &v1.Item{Name: uuid.NewString(), Title: "once"}, nil
@@ -396,7 +384,7 @@ func TestServerRedisClientAndPrefix(t *testing.T) {
 func TestRequestIDUUIDFormats(t *testing.T) {
 	for _, id := range []string{"F47AC10B-58CC-4372-A567-0E02B2C3D479"} {
 		store := &requestStoreFake{}
-		handler := redisPolicy(store)(func(context.Context, any) (any, error) { return &v1.Item{}, nil })
+		handler := newServer(store)(func(context.Context, any) (any, error) { return &v1.Item{}, nil })
 		if _, err := handler(operationContext(context.Background(), operationCreateItem), &v1.CreateItemRequest{Parent: "projects/default", RequestId: id}); err != nil {
 			t.Fatalf("valid UUID %s: %v", id, err)
 		}
@@ -406,7 +394,7 @@ func TestRequestIDUUIDFormats(t *testing.T) {
 func TestRequestIDCaseReplay(t *testing.T) {
 	store := &requestStoreFake{}
 	calls := 0
-	handler := redisPolicy(store)(func(context.Context, any) (any, error) { calls++; return &v1.Item{Title: "once"}, nil })
+	handler := newServer(store)(func(context.Context, any) (any, error) { calls++; return &v1.Item{Title: "once"}, nil })
 	req := &v1.CreateItemRequest{Parent: "projects/default", RequestId: "F47AC10B-58CC-4372-A567-0E02B2C3D479"}
 	ctx := operationContext(context.Background(), operationCreateItem)
 	if _, err := handler(ctx, req); err != nil {
@@ -426,7 +414,7 @@ func TestRequestIDCaseReplay(t *testing.T) {
 
 func TestTransactionalRequestContext(t *testing.T) {
 	op := operationCreateItem
-	policy := Server(nil, WithTransactionalOperations(op))
+	policy := Server(nil)
 	req := &v1.CreateItemRequest{Parent: "projects/alpha", Item: &v1.Item{Title: "task"}, RequestId: uuid.NewString()}
 	original := proto.Clone(req)
 	var first Request
@@ -467,7 +455,7 @@ func TestTransactionalRequestContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = policy(func(ctx context.Context, _ any) (any, error) {
-		if RequestFromContext(ctx) != first {
+		if RequestFromContext(ctx) != first || !requestContextFrom(ctx).transactional {
 			t.Fatal("nested middleware lost request identity")
 		}
 		return nil, nil
@@ -475,13 +463,4 @@ func TestTransactionalRequestContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestIdempotencyModesCannotOverlap(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("overlapping modes accepted")
-		}
-	}()
-	Server(nil, WithOperations(operationCreateItem), WithTransactionalOperations(operationCreateItem))
 }

@@ -7,3 +7,6 @@ plugins:
     out: .
     opt: module=github.com/lwbio/kit
     include_imports: false
+  - local: ["go", "run", "./grpcclient/cmd/protoc-gen-go-grpc-outbox"]
+    out: .
+    opt: module=github.com/lwbio/kit

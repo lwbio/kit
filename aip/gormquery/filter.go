@@ -1,5 +1,4 @@
-// Package gorm translates checked AIP filters into bound GORM expressions.
-package gorm
+package gormquery
 
 import (
 	"fmt"

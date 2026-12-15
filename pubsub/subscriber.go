@@ -2,7 +2,6 @@ package pubsub
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	kratosTransport "github.com/go-kratos/kratos/v3/transport"
 	"github.com/lwbio/kit/pubsub/internal/protocol"
@@ -69,7 +68,7 @@ func NewSubscriber(r *Runtime, opts ...SubscriberOption) (*Subscriber, error) {
 	if r == nil {
 		return nil, fmt.Errorf("pubsub: runtime is required")
 	}
-	cfg := subscriberConfig{ShutdownTimeout: 30 * time.Second, TransferTimeout: 10 * time.Second}
+	cfg := subscriberConfig{ShutdownTimeout: 15 * time.Second, TransferTimeout: 10 * time.Second}
 	for _, opt := range opts {
 		if opt == nil {
 			return nil, fmt.Errorf("nil subscriber option")
@@ -250,7 +249,7 @@ func (s *Subscriber) Replay(ctx context.Context, subscriptionID string, m Messag
 	m.Attempt = 0
 	p := m.Publishing()
 	for key := range p.Headers {
-		if strings.HasPrefix(key, "pubsub-dead-") || strings.HasPrefix(key, "x-") {
+		if strings.HasPrefix(key, "pubsub-dead-") || (strings.HasPrefix(key, "x-") && key != UserIDHeader) {
 			delete(p.Headers, key)
 		}
 	}
@@ -293,7 +292,7 @@ func (r *Subscriber) register(s Subscription) (string, error) {
 		s.Concurrency = 1
 	}
 	if s.Prefetch == 0 {
-		s.Prefetch = 16
+		s.Prefetch = 4
 	}
 	if s.Concurrency < 1 || s.Prefetch < s.Concurrency {
 		return "", fmt.Errorf("prefetch must be >= concurrency > 0")
@@ -372,10 +371,6 @@ func (s *Subscriber) prepare(ctx context.Context, g *generation) (generationHook
 			return generationHooks{}, err
 		}
 		if err := s.declareSubscription(ch, reg); err != nil {
-			var brokerErr *amqp.Error
-			if errors.As(err, &brokerErr) && brokerErr.Code == 404 && strings.Contains(brokerErr.Reason, "exchange") {
-				err = &retrySetup{err}
-			}
 			return generationHooks{}, err
 		}
 	}

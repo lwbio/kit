@@ -2,7 +2,6 @@ package pubsub
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -29,9 +28,6 @@ type generationHooks struct {
 	drain func(context.Context) error
 	close func()
 }
-type retrySetup struct{ error }
-
-func (e *retrySetup) Unwrap() error { return e.error }
 
 func newModuleLifecycle(r *Runtime) *moduleLifecycle {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -71,12 +67,12 @@ func (l *moduleLifecycle) start(ctx context.Context, prepare func(context.Contex
 	l.mu.Unlock()
 	result := make(chan error, 1)
 	stopStartup := context.AfterFunc(ctx, l.cancel)
-	go l.run(ctx, stopStartup, prepare, result)
+	go l.run(ctx, stopStartup, prepare, result, false)
 	return <-result
 }
-func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool, prepare func(context.Context, *generation) (generationHooks, error), result chan<- error) {
+func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool, prepare func(context.Context, *generation) (generationHooks, error), result chan<- error, background bool) {
 	lease := l.runtime.start()
-	started, drained := false, false
+	started, drained := background, false
 	var hooks generationHooks
 	var closeSetup func()
 	var resultErr error
@@ -159,20 +155,12 @@ func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool,
 			l.mu.Lock()
 			l.lastErr = err
 			l.setupCancel = nil
-			stopping := l.state == Draining
 			l.mu.Unlock()
-			var retry *retrySetup
-			if !started && (!errors.As(err, &retry) || l.ctx.Err() != nil || stopping) {
+			if !started {
 				resultErr = err
 				return
 			}
 			if !waitBackoff(l.ctx, l.stop, backoff) {
-				if !started {
-					resultErr = l.ctx.Err()
-					if resultErr == nil {
-						resultErr = ErrClosed
-					}
-				}
 				return
 			}
 			backoff = min(2*backoff, 30*time.Second)

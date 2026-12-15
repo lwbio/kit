@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: storage/v1/storage.proto
+// source: grpcclient/examples/storage/v1/storage.proto
 
 package storagev1
 
@@ -28,7 +28,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// StorageService is an example external contract, not hosted by this template.
+// StorageService defines the external API used by the gRPC client example.
 type StorageServiceClient interface {
 	// The first frame contains metadata; remaining frames contain up to 256 KiB.
 	// An empty file consists of a metadata frame followed by EOF.
@@ -94,7 +94,7 @@ func (c *storageServiceClient) GetObjectUrl(ctx context.Context, in *GetObjectUr
 // All implementations must embed UnimplementedStorageServiceServer
 // for forward compatibility.
 //
-// StorageService is an example external contract, not hosted by this template.
+// StorageService defines the external API used by the gRPC client example.
 type StorageServiceServer interface {
 	// The first frame contains metadata; remaining frames contain up to 256 KiB.
 	// An empty file consists of a metadata frame followed by EOF.
@@ -204,5 +204,5 @@ var StorageService_ServiceDesc = grpc.ServiceDesc{
 			ServerStreams: true,
 		},
 	},
-	Metadata: "storage/v1/storage.proto",
+	Metadata: "grpcclient/examples/storage/v1/storage.proto",
 }

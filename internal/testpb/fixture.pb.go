@@ -9,6 +9,7 @@ package testpb
 import (
 	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	_ "github.com/lwbio/kit/aip/aippb"
+	_ "github.com/lwbio/kit/grpcclient/grpcclientpb"
 	_ "github.com/lwbio/kit/pubsub/pubsubpb"
 	_ "github.com/lwbio/kit/validate/validatepb"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
@@ -32,9 +33,10 @@ const (
 type Event int32
 
 const (
-	Event_EVENT_UNSPECIFIED  Event = 0
-	Event_EVENT_ITEM_CREATED Event = 1
-	Event_EVENT_ITEM_DELETED Event = 3
+	Event_EVENT_UNSPECIFIED   Event = 0
+	Event_EVENT_ITEM_CREATED  Event = 1
+	Event_EVENT_ITEM_DELETED  Event = 3
+	Event_EVENT_ORDER_CREATED Event = 4
 )
 
 // Enum value maps for Event.
@@ -43,11 +45,13 @@ var (
 		0: "EVENT_UNSPECIFIED",
 		1: "EVENT_ITEM_CREATED",
 		3: "EVENT_ITEM_DELETED",
+		4: "EVENT_ORDER_CREATED",
 	}
 	Event_value = map[string]int32{
-		"EVENT_UNSPECIFIED":  0,
-		"EVENT_ITEM_CREATED": 1,
-		"EVENT_ITEM_DELETED": 3,
+		"EVENT_UNSPECIFIED":   0,
+		"EVENT_ITEM_CREATED":  1,
+		"EVENT_ITEM_DELETED":  3,
+		"EVENT_ORDER_CREATED": 4,
 	}
 )
 
@@ -791,11 +795,207 @@ func (x *ItemDeletedEvent) GetBefore() *Item {
 	return nil
 }
 
+type ReserveStockRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	OrderId       string                 `protobuf:"bytes,2,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	SkuId         string                 `protobuf:"bytes,3,opt,name=sku_id,json=skuId,proto3" json:"sku_id,omitempty"`
+	Quantity      int32                  `protobuf:"varint,4,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReserveStockRequest) Reset() {
+	*x = ReserveStockRequest{}
+	mi := &file_internal_testpb_fixture_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReserveStockRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReserveStockRequest) ProtoMessage() {}
+
+func (x *ReserveStockRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_testpb_fixture_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReserveStockRequest.ProtoReflect.Descriptor instead.
+func (*ReserveStockRequest) Descriptor() ([]byte, []int) {
+	return file_internal_testpb_fixture_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ReserveStockRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *ReserveStockRequest) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *ReserveStockRequest) GetSkuId() string {
+	if x != nil {
+		return x.SkuId
+	}
+	return ""
+}
+
+func (x *ReserveStockRequest) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+type OrderCreatedEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	SkuId         string                 `protobuf:"bytes,2,opt,name=sku_id,json=skuId,proto3" json:"sku_id,omitempty"`
+	Quantity      int32                  `protobuf:"varint,3,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OrderCreatedEvent) Reset() {
+	*x = OrderCreatedEvent{}
+	mi := &file_internal_testpb_fixture_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OrderCreatedEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OrderCreatedEvent) ProtoMessage() {}
+
+func (x *OrderCreatedEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_testpb_fixture_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OrderCreatedEvent.ProtoReflect.Descriptor instead.
+func (*OrderCreatedEvent) Descriptor() ([]byte, []int) {
+	return file_internal_testpb_fixture_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *OrderCreatedEvent) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *OrderCreatedEvent) GetSkuId() string {
+	if x != nil {
+		return x.SkuId
+	}
+	return ""
+}
+
+func (x *OrderCreatedEvent) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+type CreateOrderRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	OrderId       string                 `protobuf:"bytes,2,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	SkuId         string                 `protobuf:"bytes,3,opt,name=sku_id,json=skuId,proto3" json:"sku_id,omitempty"`
+	Quantity      int32                  `protobuf:"varint,4,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateOrderRequest) Reset() {
+	*x = CreateOrderRequest{}
+	mi := &file_internal_testpb_fixture_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateOrderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateOrderRequest) ProtoMessage() {}
+
+func (x *CreateOrderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_testpb_fixture_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateOrderRequest.ProtoReflect.Descriptor instead.
+func (*CreateOrderRequest) Descriptor() ([]byte, []int) {
+	return file_internal_testpb_fixture_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *CreateOrderRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *CreateOrderRequest) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *CreateOrderRequest) GetSkuId() string {
+	if x != nil {
+		return x.SkuId
+	}
+	return ""
+}
+
+func (x *CreateOrderRequest) GetQuantity() int32 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
 var File_internal_testpb_fixture_proto protoreflect.FileDescriptor
 
 const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\n" +
-	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\x0eaip/list.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1bgoogle/api/field_info.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13pubsub/pubsub.proto\x1a\x17validate/validate.proto\"\xd5\x03\n" +
+	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\x0eaip/list.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1bgoogle/api/field_info.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\x1a\x17validate/validate.proto\"\xd5\x03\n" +
 	"\x04Item\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\bR\x04name\x12!\n" +
 	"\x05title\x18\x02 \x01(\tB\v\xe2A\x01\x01\xbaH\x04r\x02\x18\x14R\x05title\x12&\n" +
@@ -873,14 +1073,31 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x129\n" +
 	"\n" +
 	"event_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\teventTime\x12,\n" +
-	"\x06before\x18\x03 \x01(\v2\x14.kit.testing.v1.ItemR\x06before*\x98\x01\n" +
+	"\x06before\x18\x03 \x01(\v2\x14.kit.testing.v1.ItemR\x06before\"\x9d\x01\n" +
+	"\x13ReserveStockRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\"\n" +
+	"\border_id\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\aorderId\x12\x1e\n" +
+	"\x06sku_id\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x05skuId\x12#\n" +
+	"\bquantity\x18\x04 \x01(\x05B\a\xbaH\x04\x1a\x02 \x00R\bquantity\"a\n" +
+	"\x11OrderCreatedEvent\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x15\n" +
+	"\x06sku_id\x18\x02 \x01(\tR\x05skuId\x12\x1a\n" +
+	"\bquantity\x18\x03 \x01(\x05R\bquantity\"\x81\x01\n" +
+	"\x12CreateOrderRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x19\n" +
+	"\border_id\x18\x02 \x01(\tR\aorderId\x12\x15\n" +
+	"\x06sku_id\x18\x03 \x01(\tR\x05skuId\x12\x1a\n" +
+	"\bquantity\x18\x04 \x01(\x05R\bquantity*\xd7\x01\n" +
 	"\x05Event\x12\x15\n" +
 	"\x11EVENT_UNSPECIFIED\x10\x00\x12;\n" +
 	"\x12EVENT_ITEM_CREATED\x10\x01\x1a#\xda\xf6\x05\x1fkit.testing.v1.ItemCreatedEvent\x12;\n" +
-	"\x12EVENT_ITEM_DELETED\x10\x03\x1a#\xda\xf6\x05\x1fkit.testing.v1.ItemDeletedEvent2\xfc\x03\n" +
-	"\vItemService\x12E\n" +
+	"\x12EVENT_ITEM_DELETED\x10\x03\x1a#\xda\xf6\x05\x1fkit.testing.v1.ItemDeletedEvent\x12=\n" +
+	"\x13EVENT_ORDER_CREATED\x10\x04\x1a$\xda\xf6\x05 kit.testing.v1.OrderCreatedEvent2\x82\x04\n" +
+	"\vItemService\x12K\n" +
 	"\n" +
-	"CreateItem\x12!.kit.testing.v1.CreateItemRequest\x1a\x14.kit.testing.v1.Item\x12E\n" +
+	"CreateItem\x12!.kit.testing.v1.CreateItemRequest\x1a\x14.kit.testing.v1.Item\"\x04\x88\xb5\x18\x01\x12E\n" +
 	"\n" +
 	"UpdateItem\x12!.kit.testing.v1.UpdateItemRequest\x1a\x14.kit.testing.v1.Item\x12G\n" +
 	"\n" +
@@ -889,7 +1106,11 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\tListItems\x12 .kit.testing.v1.ListItemsRequest\x1a\x14.kit.testing.v1.Item\x12G\n" +
 	"\n" +
 	"WatchItems\x12!.kit.testing.v1.WatchItemsRequest\x1a\x14.kit.testing.v1.Item0\x01\x12G\n" +
-	"\tSyncItems\x12 .kit.testing.v1.SyncItemsRequest\x1a\x14.kit.testing.v1.Item(\x010\x01Bv\xeaAF\n" +
+	"\tSyncItems\x12 .kit.testing.v1.SyncItemsRequest\x1a\x14.kit.testing.v1.Item(\x010\x012e\n" +
+	"\x10InventoryService\x12Q\n" +
+	"\fReserveStock\x12#.kit.testing.v1.ReserveStockRequest\x1a\x16.google.protobuf.Empty\"\x04\x88\xb5\x18\x012Y\n" +
+	"\fOrderService\x12I\n" +
+	"\vCreateOrder\x12\".kit.testing.v1.CreateOrderRequest\x1a\x16.google.protobuf.EmptyBv\xeaAF\n" +
 	"\x1dtesting.kit.lwbio.com/Project\x12\x12projects/{project}*\bprojects2\aprojectZ+github.com/lwbio/kit/internal/testpb;testpbb\x06proto3"
 
 var (
@@ -905,7 +1126,7 @@ func file_internal_testpb_fixture_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_testpb_fixture_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_internal_testpb_fixture_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_internal_testpb_fixture_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_internal_testpb_fixture_proto_goTypes = []any{
 	(Event)(0),                    // 0: kit.testing.v1.Event
 	(Item_State)(0),               // 1: kit.testing.v1.Item.State
@@ -919,22 +1140,25 @@ var file_internal_testpb_fixture_proto_goTypes = []any{
 	(*SyncItemsRequest)(nil),      // 9: kit.testing.v1.SyncItemsRequest
 	(*ItemCreatedEvent)(nil),      // 10: kit.testing.v1.ItemCreatedEvent
 	(*ItemDeletedEvent)(nil),      // 11: kit.testing.v1.ItemDeletedEvent
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil), // 13: google.protobuf.FieldMask
-	(*emptypb.Empty)(nil),         // 14: google.protobuf.Empty
+	(*ReserveStockRequest)(nil),   // 12: kit.testing.v1.ReserveStockRequest
+	(*OrderCreatedEvent)(nil),     // 13: kit.testing.v1.OrderCreatedEvent
+	(*CreateOrderRequest)(nil),    // 14: kit.testing.v1.CreateOrderRequest
+	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil), // 16: google.protobuf.FieldMask
+	(*emptypb.Empty)(nil),         // 17: google.protobuf.Empty
 }
 var file_internal_testpb_fixture_proto_depIdxs = []int32{
-	12, // 0: kit.testing.v1.Item.create_time:type_name -> google.protobuf.Timestamp
-	12, // 1: kit.testing.v1.Item.update_time:type_name -> google.protobuf.Timestamp
+	15, // 0: kit.testing.v1.Item.create_time:type_name -> google.protobuf.Timestamp
+	15, // 1: kit.testing.v1.Item.update_time:type_name -> google.protobuf.Timestamp
 	1,  // 2: kit.testing.v1.Item.state:type_name -> kit.testing.v1.Item.State
 	2,  // 3: kit.testing.v1.CreateItemRequest.item:type_name -> kit.testing.v1.Item
 	2,  // 4: kit.testing.v1.UpdateItemRequest.item:type_name -> kit.testing.v1.Item
-	13, // 5: kit.testing.v1.UpdateItemRequest.update_mask:type_name -> google.protobuf.FieldMask
+	16, // 5: kit.testing.v1.UpdateItemRequest.update_mask:type_name -> google.protobuf.FieldMask
 	2,  // 6: kit.testing.v1.SyncItemsRequest.item:type_name -> kit.testing.v1.Item
-	13, // 7: kit.testing.v1.SyncItemsRequest.update_mask:type_name -> google.protobuf.FieldMask
-	12, // 8: kit.testing.v1.ItemCreatedEvent.event_time:type_name -> google.protobuf.Timestamp
+	16, // 7: kit.testing.v1.SyncItemsRequest.update_mask:type_name -> google.protobuf.FieldMask
+	15, // 8: kit.testing.v1.ItemCreatedEvent.event_time:type_name -> google.protobuf.Timestamp
 	2,  // 9: kit.testing.v1.ItemCreatedEvent.item:type_name -> kit.testing.v1.Item
-	12, // 10: kit.testing.v1.ItemDeletedEvent.event_time:type_name -> google.protobuf.Timestamp
+	15, // 10: kit.testing.v1.ItemDeletedEvent.event_time:type_name -> google.protobuf.Timestamp
 	2,  // 11: kit.testing.v1.ItemDeletedEvent.before:type_name -> kit.testing.v1.Item
 	3,  // 12: kit.testing.v1.ItemService.CreateItem:input_type -> kit.testing.v1.CreateItemRequest
 	6,  // 13: kit.testing.v1.ItemService.UpdateItem:input_type -> kit.testing.v1.UpdateItemRequest
@@ -943,15 +1167,19 @@ var file_internal_testpb_fixture_proto_depIdxs = []int32{
 	5,  // 16: kit.testing.v1.ItemService.ListItems:input_type -> kit.testing.v1.ListItemsRequest
 	8,  // 17: kit.testing.v1.ItemService.WatchItems:input_type -> kit.testing.v1.WatchItemsRequest
 	9,  // 18: kit.testing.v1.ItemService.SyncItems:input_type -> kit.testing.v1.SyncItemsRequest
-	2,  // 19: kit.testing.v1.ItemService.CreateItem:output_type -> kit.testing.v1.Item
-	2,  // 20: kit.testing.v1.ItemService.UpdateItem:output_type -> kit.testing.v1.Item
-	14, // 21: kit.testing.v1.ItemService.DeleteItem:output_type -> google.protobuf.Empty
-	2,  // 22: kit.testing.v1.ItemService.GetItem:output_type -> kit.testing.v1.Item
-	2,  // 23: kit.testing.v1.ItemService.ListItems:output_type -> kit.testing.v1.Item
-	2,  // 24: kit.testing.v1.ItemService.WatchItems:output_type -> kit.testing.v1.Item
-	2,  // 25: kit.testing.v1.ItemService.SyncItems:output_type -> kit.testing.v1.Item
-	19, // [19:26] is the sub-list for method output_type
-	12, // [12:19] is the sub-list for method input_type
+	12, // 19: kit.testing.v1.InventoryService.ReserveStock:input_type -> kit.testing.v1.ReserveStockRequest
+	14, // 20: kit.testing.v1.OrderService.CreateOrder:input_type -> kit.testing.v1.CreateOrderRequest
+	2,  // 21: kit.testing.v1.ItemService.CreateItem:output_type -> kit.testing.v1.Item
+	2,  // 22: kit.testing.v1.ItemService.UpdateItem:output_type -> kit.testing.v1.Item
+	17, // 23: kit.testing.v1.ItemService.DeleteItem:output_type -> google.protobuf.Empty
+	2,  // 24: kit.testing.v1.ItemService.GetItem:output_type -> kit.testing.v1.Item
+	2,  // 25: kit.testing.v1.ItemService.ListItems:output_type -> kit.testing.v1.Item
+	2,  // 26: kit.testing.v1.ItemService.WatchItems:output_type -> kit.testing.v1.Item
+	2,  // 27: kit.testing.v1.ItemService.SyncItems:output_type -> kit.testing.v1.Item
+	17, // 28: kit.testing.v1.InventoryService.ReserveStock:output_type -> google.protobuf.Empty
+	17, // 29: kit.testing.v1.OrderService.CreateOrder:output_type -> google.protobuf.Empty
+	21, // [21:30] is the sub-list for method output_type
+	12, // [12:21] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name
@@ -968,9 +1196,9 @@ func file_internal_testpb_fixture_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_testpb_fixture_proto_rawDesc), len(file_internal_testpb_fixture_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   10,
+			NumMessages:   13,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   3,
 		},
 		GoTypes:           file_internal_testpb_fixture_proto_goTypes,
 		DependencyIndexes: file_internal_testpb_fixture_proto_depIdxs,

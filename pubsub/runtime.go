@@ -90,7 +90,7 @@ func WithTracing(options ...tracing.Option) Option {
 // New creates a reusable connection manager. Register Publisher and Subscriber
 // with Kratos; Runtime deliberately does not expose Start or Stop.
 func New(url string, opts ...Option) (*Runtime, error) {
-	cfg := config{URL: url, PublishConcurrency: 1, observability: observability{Logger: slog.Default()}}
+	cfg := config{URL: url, PublishConcurrency: 2, observability: observability{Logger: slog.Default()}}
 	for _, opt := range opts {
 		if opt == nil {
 			return nil, fmt.Errorf("pubsub: nil runtime option")

@@ -21,21 +21,46 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// PublisherMiddleware wraps Publish and Append, outermost first. Call next
+// synchronously once to send or persist the event, or return an error to abort.
+// Only Headers may be changed. Relay deliveries and retries bypass this chain.
+type PublisherMiddleware func(PublishHandler) PublishHandler
+type PublishHandler func(context.Context, Publication) error
+
+// Publication exposes the encoded event metadata and per-call writable headers.
+// The message payload and delivery mode remain under publisher control.
+type Publication struct {
+	Headers       amqp.Table
+	message       Message
+	transactional bool
+	options       publishOptions
+}
+
+func (p Publication) ID() string          { return p.message.ID }
+func (p Publication) Operation() string   { return p.message.Operation }
+func (p Publication) Transactional() bool { return p.transactional }
+
 type Publisher struct {
-	runtime *Runtime
-	life    *moduleLifecycle
-	cfg     publisherConfig
-	mu      sync.Mutex
-	events  map[string]eventBinding
-	sender  *confirmedSender
-	metrics *moduleMetrics
-	stats   moduleStats
-	logger  *slog.Logger
+	publish  PublishHandler
+	relay    *publisherRelay
+	runtime  *Runtime
+	life     *moduleLifecycle
+	cfg      publisherConfig
+	mu       sync.Mutex
+	events   map[string]eventBinding
+	declared map[string]*generation
+	sender   *confirmedSender
+	metrics  *moduleMetrics
+	stats    moduleStats
+	logger   *slog.Logger
 }
 type publisherConfig struct {
 	topologyConfig
-	Timeout time.Duration
-	Events  []PbEvent
+	transactional *transactionConfig
+	destination   string
+	Timeout       time.Duration
+	Events        []PbEvent
+	middleware    []PublisherMiddleware
 }
 type PublisherOption interface{ applyPublisher(*publisherConfig) error }
 type publisherOption func(*publisherConfig) error
@@ -49,13 +74,21 @@ func WithEvents(events ...PbEvent) PublisherOption {
 	return publisherOption(func(c *publisherConfig) error { c.Events = append(c.Events, snapshot...); return nil })
 }
 
+func WithPublisherMiddleware(ms ...PublisherMiddleware) PublisherOption {
+	snapshot := append([]PublisherMiddleware(nil), ms...)
+	return publisherOption(func(c *publisherConfig) error {
+		c.middleware = append(c.middleware, snapshot...)
+		return nil
+	})
+}
+
 // NewPublisher owns event registration, exchange setup and publishing policy.
 // Configure it before its own Start. Start and Stop implement transport.Server.
 func NewPublisher(r *Runtime, opts ...PublisherOption) (*Publisher, error) {
 	if r == nil {
 		return nil, fmt.Errorf("pubsub: runtime is required")
 	}
-	cfg := publisherConfig{Timeout: 10 * time.Second}
+	cfg := publisherConfig{destination: "default", Timeout: 10 * time.Second}
 	for _, opt := range opts {
 		if opt == nil {
 			return nil, fmt.Errorf("nil publisher option")
@@ -75,20 +108,50 @@ func NewPublisher(r *Runtime, opts ...PublisherOption) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Publisher{runtime: r, life: newModuleLifecycle(r), cfg: cfg, events: make(map[string]eventBinding), metrics: metrics, logger: deps.Logger}
+	p := &Publisher{
+		runtime: r, life: newModuleLifecycle(r), cfg: cfg,
+		events: make(map[string]eventBinding), declared: make(map[string]*generation),
+		metrics: metrics, logger: deps.Logger,
+	}
+	p.publish = p.submit
+	for i := len(cfg.middleware) - 1; i >= 0; i-- {
+		if cfg.middleware[i] == nil {
+			return nil, fmt.Errorf("pubsub: nil publisher middleware")
+		}
+		p.publish = cfg.middleware[i](p.publish)
+		if p.publish == nil {
+			return nil, fmt.Errorf("pubsub: publisher middleware returned nil handler")
+		}
+	}
 	p.sender = &confirmedSender{timeout: cfg.Timeout, tracer: tracing.NewTracer(trace.SpanKindProducer, deps.Tracing...), metrics: metrics, stats: &p.stats}
 	if err := p.Register(cfg.Events...); err != nil {
 		return nil, err
+	}
+	if cfg.transactional != nil {
+		p.relay, err = newPublisherRelay(p, cfg.transactional)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
 
 var _ kratosTransport.Server = (*Publisher)(nil)
 
-func (p *Publisher) Start(ctx context.Context) error { return p.life.start(ctx, p.prepare) }
-func (p *Publisher) Stop(ctx context.Context) error  { return p.life.stopModule(ctx) }
-func (p *Publisher) State() State                    { return p.life.State() }
-func (p *Publisher) LastError() error                { return p.life.LastError() }
+func (p *Publisher) Start(ctx context.Context) error {
+	if p.relay != nil {
+		return p.startRelay(ctx)
+	}
+	return p.life.start(ctx, p.prepare)
+}
+func (p *Publisher) Stop(ctx context.Context) error {
+	if p.relay != nil {
+		return p.stopRelay(ctx)
+	}
+	return p.life.stopModule(ctx)
+}
+func (p *Publisher) State() State     { return p.life.State() }
+func (p *Publisher) LastError() error { return p.life.LastError() }
 func (p *Publisher) prepare(ctx context.Context, g *generation) (generationHooks, error) {
 	ch, err := g.channel()
 	if err != nil {
@@ -99,6 +162,7 @@ func (p *Publisher) prepare(ctx context.Context, g *generation) (generationHooks
 	defer stop()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	clear(p.declared)
 	for op := range p.events {
 		if err := ctx.Err(); err != nil {
 			return generationHooks{}, err
@@ -106,12 +170,36 @@ func (p *Publisher) prepare(ctx context.Context, g *generation) (generationHooks
 		if err := ch.ExchangeDeclare(protocol.Exchange(p.cfg.Namespace, op), "topic", true, false, false, false, nil); err != nil {
 			return generationHooks{}, err
 		}
+		p.declared[op] = g
 	}
 	return generationHooks{}, nil
 }
 
-// Register declares which events this publisher owns. Call before Publisher.Start;
-// exchanges are created during startup, before the first message is published.
+// ensureExchange serializes first use and remembers declarations per connection.
+func (p *Publisher) ensureExchange(ctx context.Context, g *generation, op string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.declared[op] == g {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ch, err := g.channel()
+	if err != nil {
+		return err
+	}
+	defer ch.Close()
+	stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
+	defer stop()
+	if err := ch.ExchangeDeclare(protocol.Exchange(p.cfg.Namespace, op), "topic", true, false, false, false, nil); err != nil {
+		return err
+	}
+	p.declared[op] = g
+	return nil
+}
+
+// Register selects exchanges to declare at startup. Other events are declared on demand.
 func (p *Publisher) Register(events ...PbEvent) error {
 	bindings := make([]eventBinding, 0, len(events))
 	for _, event := range events {
@@ -150,34 +238,76 @@ func (p *Publisher) Publish(ctx context.Context, event PbEvent, value proto.Mess
 	if p == nil || p.runtime == nil {
 		return "", fmt.Errorf("pubsub: publisher requires a runtime")
 	}
-	o, err := preparePublishOptions(opts)
+	if p.relay != nil && p.relay.stopping.Load() {
+		return "", ErrUnavailable
+	}
+	return p.dispatch(ctx, event, value, opts, false)
+}
+
+func (p *Publisher) dispatch(ctx context.Context, event PbEvent, value proto.Message, opts []PublishOption, transactional bool) (string, error) {
+	m, o, err := encodeEvent(event, value, opts)
 	if err != nil {
 		return o.messageID, err
+	}
+	if len(p.cfg.middleware) > 0 && m.Headers == nil {
+		m.Headers = make(amqp.Table)
+	}
+	return m.ID, p.publish(ctx, Publication{Headers: m.Headers, message: m, transactional: transactional, options: o})
+}
+
+func (p *Publisher) submit(ctx context.Context, req Publication) error {
+	if len(p.cfg.middleware) > 0 {
+		if err := validateHeaderNames(req.Headers, true); err != nil {
+			return err
+		}
+		snapshot, err := cloneHeaderValue(req.Headers, 0, true)
+		if err != nil {
+			return err
+		}
+		req.message.Headers = snapshot.(amqp.Table)
+	}
+	if req.transactional {
+		return p.appendMessage(ctx, req.message, req.options)
+	}
+	_, err := p.publishMessage(ctx, req.message, req.options)
+	return err
+}
+
+func encodeEvent(event PbEvent, value proto.Message, opts []PublishOption) (Message, publishOptions, error) {
+	o, err := preparePublishOptions(opts)
+	if err != nil {
+		return Message{}, o, err
 	}
 	binding, err := resolveEvent(event)
 	if err != nil {
-		return o.messageID, err
+		return Message{}, o, err
 	}
 	if err = binding.validateMessage(value); err != nil {
-		return o.messageID, err
+		return Message{}, o, err
 	}
 	body, err := proto.Marshal(value)
 	if err != nil {
-		return o.messageID, err
+		return Message{}, o, err
 	}
-	return p.publishMessage(ctx, Message{ID: o.messageID, Kind: Event, Operation: binding.operation, ContentType: protobufContentType, Body: body, CorrelationID: o.correlationID, Headers: o.headers}, o)
+	if o.messageID == "" {
+		o.messageID = uuid.NewString()
+	}
+	return Message{ID: o.messageID, Kind: Event, Operation: binding.operation, ContentType: protobufContentType, Body: body, Headers: o.headers}, o, nil
 }
 
 type publishOptions struct {
-	messageID, correlationID string
-	routingKey               string
-	errorOnUnroutable        bool
-	headers                  amqp.Table
+	messageID         string
+	routingKey        string
+	errorOnUnroutable bool
+	headers           amqp.Table
 }
 
 // PublishOption configures publishing. Only options returned by this package
 // are supported; option state is immutable and can be reused concurrently.
-type PublishOption interface{ apply(*publishOptions) error }
+type PublishOption interface {
+	apply(*publishOptions) error
+}
+
 type publishOption func(*publishOptions) error
 
 func (f publishOption) apply(o *publishOptions) error { return f(o) }
@@ -209,29 +339,13 @@ func WithMessageID(id string) PublishOption {
 	})
 }
 
-func WithCorrelationID(id string) PublishOption {
-	return publishOption(func(o *publishOptions) error {
-		if len(id) > 255 {
-			return fmt.Errorf("pubsub: correlation ID must not exceed 255 bytes")
-		}
-		o.correlationID = id
-		return nil
-	})
-}
-
 // WithHeaders snapshots and validates metadata immediately; Publish returns any
 // error. Do not mutate headers concurrently with this call. Valid repeated options
 // replace headers. AMQP values support 64 nesting levels; cycles are rejected.
 func WithHeaders(headers amqp.Table) PublishOption {
 	snapshot, err := cloneHeaderValue(headers, 0, true)
 	if err == nil {
-		for key := range headers {
-			name := strings.ToLower(key)
-			if strings.HasPrefix(name, "pubsub-") || strings.HasPrefix(name, "x-") || name == "traceparent" || name == "tracestate" || name == "baggage" {
-				err = fmt.Errorf("pubsub: reserved header %q", key)
-				break
-			}
-		}
+		err = validateHeaderNames(headers, false)
 	}
 	return publishOption(func(o *publishOptions) error {
 		if err != nil {
@@ -240,6 +354,22 @@ func WithHeaders(headers amqp.Table) PublishOption {
 		o.headers = snapshot.(amqp.Table)
 		return nil
 	})
+}
+
+// UserIDHeader is reserved for publisher middleware and survives dead-letter replay.
+const UserIDHeader = "x-user-id"
+
+func validateHeaderNames(headers amqp.Table, middleware bool) error {
+	for key := range headers {
+		if middleware && key == UserIDHeader {
+			continue
+		}
+		name := strings.ToLower(key)
+		if strings.HasPrefix(name, "pubsub-") || strings.HasPrefix(name, "x-") || name == "traceparent" || name == "tracestate" || name == "baggage" {
+			return fmt.Errorf("pubsub: reserved header %q", key)
+		}
+	}
+	return nil
 }
 
 func preparePublishOptions(opts []PublishOption) (publishOptions, error) {
@@ -337,11 +467,11 @@ func (p *Publisher) publishMessage(ctx context.Context, m Message, options ...pu
 	defer complete()
 	ctx, cancel := callContext(ctx, lifetime)
 	defer cancel()
-	p.mu.Lock()
-	_, registered := p.events[m.Operation]
-	p.mu.Unlock()
-	if !registered {
-		return m.ID, fmt.Errorf("pubsub: event %q was not registered with publisher before Start", m.Operation)
+	if len(protocol.Exchange(p.cfg.Namespace, m.Operation)) > 255 {
+		return m.ID, fmt.Errorf("pubsub: exchange name exceeds 255 bytes")
+	}
+	if err := p.ensureExchange(ctx, g, m.Operation); err != nil {
+		return m.ID, err
 	}
 	ex, key := protocol.Exchange(p.cfg.Namespace, m.Operation), o.routingKey
 	wire := m.Publishing()
@@ -371,6 +501,9 @@ func (s *confirmedSender) send(ctx context.Context, g *generation, ex, key strin
 	defer cancel()
 	ctx, span := s.tracer.Start(ctx, "pubsub.publish", tracing.NewPublishingCarrier(&p))
 	defer span.End()
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		p.CorrelationId = sc.TraceID().String()
+	}
 	err := g.session.PublishObserved(ctx, ex, key, mandatory, p, func(wait time.Duration) {
 		s.metrics.publishWait.Record(ctx, wait.Seconds(), metric.WithAttributes(s.metrics.attrs(p.Type, "")...))
 	})
