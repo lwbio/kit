@@ -1,5 +1,5 @@
-// Package storage demonstrates streaming file transfers over a shared gRPC client.
-package storage
+// Command storage demonstrates streaming file transfers over a shared gRPC client.
+package main
 
 import (
 	"context"

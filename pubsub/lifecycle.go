@@ -2,10 +2,26 @@ package pubsub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 )
+
+const defaultShutdownTimeout = 15 * time.Second
+
+type shutdownTimeoutOption time.Duration
+
+// WithShutdownTimeout caps the entire drain of one Publisher or Subscriber.
+func WithShutdownTimeout(d time.Duration) shutdownTimeoutOption { return shutdownTimeoutOption(d) }
+func (o shutdownTimeoutOption) applyPublisher(c *publisherConfig) error {
+	c.ShutdownTimeout = time.Duration(o)
+	return nil
+}
+func (o shutdownTimeoutOption) applySubscriber(c *subscriberConfig) error {
+	c.ShutdownTimeout = time.Duration(o)
+	return nil
+}
 
 // moduleLifecycle is the common upper-level state machine. It owns one lease,
 // its own setup/recovery loop, and admission/draining of its own calls only.
@@ -21,7 +37,8 @@ type moduleLifecycle struct {
 	stop, done       chan struct{}
 	drainCtx         context.Context
 	gen              *generation
-	calls            sync.WaitGroup
+	active           int
+	idle             chan struct{}
 }
 type generationHooks struct {
 	start func()
@@ -57,65 +74,99 @@ func (l *moduleLifecycle) LastError() error {
 	}
 	return l.lastErr
 }
-func (l *moduleLifecycle) start(ctx context.Context, prepare func(context.Context, *generation) (generationHooks, error)) error {
-	l.mu.Lock()
-	if l.state != Created {
-		l.mu.Unlock()
-		return fmt.Errorf("pubsub: object can only start once")
-	}
-	l.state = Starting
-	l.mu.Unlock()
-	result := make(chan error, 1)
-	stopStartup := context.AfterFunc(ctx, l.cancel)
-	go l.run(ctx, stopStartup, prepare, result, false)
-	return <-result
+
+// A background task starts without waiting for a connection. Start only
+// schedules the task. Stop lets its admitted work finish before lease release.
+type backgroundTask interface {
+	Start(context.Context) error
+	Stop(context.Context) error
 }
-func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool, prepare func(context.Context, *generation) (generationHooks, error), result chan<- error, background bool) {
+
+type prepareGeneration func(context.Context, *generation) (generationHooks, error)
+
+func (l *moduleLifecycle) start(ctx context.Context, prepare prepareGeneration, task backgroundTask) error {
+	l.mu.Lock()
+	switch l.state {
+	case Closed, Draining:
+		l.mu.Unlock()
+		return ErrClosed
+	case Created:
+		l.state = Starting
+	default:
+		l.mu.Unlock()
+		return ErrAlreadyStarted
+	}
+	if err := ctx.Err(); err != nil {
+		l.finish(err, nil)
+		l.mu.Unlock()
+		return err
+	}
 	lease := l.runtime.start()
-	started, drained := background, false
-	var hooks generationHooks
-	var closeSetup func()
-	var resultErr error
-	cleanup := func() {
-		if closeSetup != nil {
-			closeSetup()
-			closeSetup = nil
+	if task != nil {
+		defer l.mu.Unlock()
+		// Serialize scheduling with Stop. No connection setup runs under the lock.
+		if err := task.Start(ctx); err != nil {
+			lease.release()
+			l.finish(err, nil)
+			return err
 		}
+		go l.run(lease, prepare, task, nil)
+		return nil
+	}
+	pending := &startup{ctx: ctx, result: make(chan error, 1), detach: context.AfterFunc(ctx, l.cancel)}
+	go l.run(lease, prepare, nil, pending)
+	l.mu.Unlock()
+	return <-pending.result
+}
+
+type startup struct {
+	ctx    context.Context
+	result chan error
+	detach func() bool
+}
+
+// finish publishes the final result under mu, after releasing the lease.
+func (l *moduleLifecycle) finish(err, stopErr error) {
+	l.state, l.gen, l.stopErr = Closed, nil, stopErr
+	if err != nil {
+		l.lastErr = err
+	}
+	l.cancel()
+	close(l.done)
+}
+
+func (l *moduleLifecycle) run(lease *connectionLease, prepare prepareGeneration, task backgroundTask, pending *startup) {
+	var hooks generationHooks
+	var resultErr error
+	defer func() {
+		if pending != nil {
+			pending.detach()
+			if err := pending.ctx.Err(); err != nil {
+				resultErr = err
+			}
+		}
+		l.mu.Lock()
+		drainCtx := l.drainCtx
+		l.mu.Unlock()
+		var stopErr error
+		if drainCtx != nil {
+			if pending == nil {
+				stopErr = l.drain(drainCtx, task, hooks)
+				resultErr = stopErr
+			} else {
+				stopErr = drainCtx.Err()
+			}
+		}
+		l.cancel()
 		if hooks.close != nil {
 			hooks.close()
 		}
-		hooks = generationHooks{}
-	}
-	defer func() {
-		if !started && startCtx.Err() != nil {
-			resultErr = startCtx.Err()
-		}
-		l.mu.Lock()
-		stopping, drainCtx := l.state == Draining, l.drainCtx
-		l.mu.Unlock()
-		if started && stopping && !drained {
-			resultErr = l.drain(drainCtx, hooks)
-		}
-		stopStartup()
-		cleanup()
-		l.cancel()
 		lease.release()
 		l.mu.Lock()
-		if stopping {
-			if drainCtx.Err() != nil {
-				l.stopErr = drainCtx.Err()
-			} else if started {
-				l.stopErr = resultErr
-			}
-		}
-		l.state, l.gen = Closed, nil
-		if resultErr != nil {
-			l.lastErr = resultErr
-		}
+		l.finish(resultErr, stopErr)
 		l.mu.Unlock()
-		close(l.done)
-		if !started {
-			result <- resultErr
+		if pending != nil {
+			pending.result <- resultErr
 		}
 	}()
 	backoff := time.Second
@@ -123,11 +174,8 @@ func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool,
 		l.mu.Lock()
 		if l.state == Draining || l.ctx.Err() != nil {
 			l.mu.Unlock()
-			if !started {
-				resultErr = l.ctx.Err()
-				if resultErr == nil {
-					resultErr = ErrClosed
-				}
+			if pending != nil {
+				resultErr = ErrClosed
 			}
 			return
 		}
@@ -140,10 +188,7 @@ func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool,
 			stopGeneration = context.AfterFunc(g.ctx, setupCancel)
 			hooks, err = prepareWithContext(setupCtx, g, prepare)
 		}
-		if err == nil {
-			err = setupCtx.Err()
-		}
-		if err != nil {
+		cleanup := func() {
 			if stopGeneration != nil {
 				stopGeneration()
 			}
@@ -152,11 +197,32 @@ func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool,
 				hooks.close()
 			}
 			hooks = generationHooks{}
-			l.mu.Lock()
-			l.lastErr = err
-			l.setupCancel = nil
+		}
+		l.mu.Lock()
+		l.setupCancel = nil
+		if l.state == Draining {
 			l.mu.Unlock()
-			if !started {
+			cleanup()
+			if pending != nil {
+				resultErr = ErrClosed
+			}
+			return
+		}
+		if err == nil {
+			err = setupCtx.Err()
+		}
+		if pending != nil {
+			pending.detach()
+			// Cancellation may already have won the race with detach.
+			if cause := pending.ctx.Err(); cause != nil {
+				err = cause
+			}
+		}
+		if err != nil {
+			l.lastErr = err
+			l.mu.Unlock()
+			cleanup()
+			if pending != nil {
 				resultErr = err
 				return
 			}
@@ -166,130 +232,126 @@ func (l *moduleLifecycle) run(startCtx context.Context, stopStartup func() bool,
 			backoff = min(2*backoff, 30*time.Second)
 			continue
 		}
-		closeSetup = func() { stopGeneration(); setupCancel() }
-		l.mu.Lock()
-		l.setupCancel = nil
-		if l.state == Draining || l.ctx.Err() != nil || !started && startCtx.Err() != nil {
-			l.mu.Unlock()
-			resultErr = l.ctx.Err()
-			if resultErr == nil {
-				resultErr = ErrClosed
-			}
-			return
-		}
-		if !started {
-			stopStartup()
-			// The startup callback may already have begun when it was detached.
-			// Do not announce Ready if cancellation won that race.
-			if startCtx.Err() != nil || l.ctx.Err() != nil {
-				resultErr = startCtx.Err()
-				if resultErr == nil {
-					resultErr = l.ctx.Err()
-				}
-				l.mu.Unlock()
-				return
-			}
-		}
 		l.state, l.gen, l.lastErr = Ready, g, nil
 		if hooks.start != nil {
 			hooks.start()
 		}
-		l.mu.Unlock()
-		if !started {
-			started = true
-			result <- nil
+		if pending != nil {
+			pending.result <- nil
+			pending = nil
 		}
+		l.mu.Unlock()
 		backoff = time.Second
 		select {
 		case <-l.stop:
-			l.mu.Lock()
-			drainCtx := l.drainCtx
-			l.mu.Unlock()
-			drained = true
-			resultErr = l.drain(drainCtx, hooks)
-			l.mu.Lock()
-			l.stopErr = resultErr
-			l.mu.Unlock()
-			return
-		case <-l.ctx.Done():
-			resultErr = l.ctx.Err()
+			stopGeneration()
 			return
 		case <-g.ctx.Done():
-			cleanup()
 			l.mu.Lock()
 			if l.state != Draining {
 				l.state, l.gen, l.lastErr = Recovering, nil, ErrUnavailable
 			}
 			l.mu.Unlock()
+			cleanup()
 		}
 	}
 }
+
 func (l *moduleLifecycle) begin() (*generation, context.Context, func(), error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.state != Ready || l.gen == nil || l.gen.ctx.Err() != nil {
+	if l.state != Ready {
 		return nil, nil, nil, ErrUnavailable
 	}
-	l.calls.Add(1)
-	return l.gen, l.ctx, l.calls.Done, nil
+	return l.admit()
 }
-func (l *moduleLifecycle) drain(ctx context.Context, hooks generationHooks) error {
-	done := make(chan error, 1)
-	go func() {
-		var err error
-		if hooks.drain != nil {
-			err = hooks.drain(ctx)
-		}
-		if err != nil {
-			l.cancel()
-		}
-		l.calls.Wait()
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		l.cancel()
-		return ctx.Err()
+
+// Only a task already claimed by the background worker can enter during drain.
+func (l *moduleLifecycle) beginDelivery() (*generation, context.Context, func(), error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state != Ready && l.state != Draining {
+		return nil, nil, nil, ErrUnavailable
+	}
+	return l.admit()
+}
+
+func (l *moduleLifecycle) admit() (*generation, context.Context, func(), error) {
+	if l.gen == nil || l.gen.ctx.Err() != nil || l.ctx.Err() != nil {
+		return nil, nil, nil, ErrUnavailable
+	}
+	l.active++
+	return l.gen, l.ctx, l.complete, nil
+}
+
+func (l *moduleLifecycle) complete() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.active--
+	if l.active == 0 && l.idle != nil {
+		close(l.idle)
 	}
 }
+
+func (l *moduleLifecycle) drain(ctx context.Context, task backgroundTask, hooks generationHooks) error {
+	var err error
+	if task != nil {
+		err = task.Stop(ctx)
+	}
+	l.mu.Lock()
+	l.gen = nil // No further deliveries can enter after task.Stop.
+	var idle chan struct{}
+	if l.active > 0 {
+		idle = make(chan struct{})
+		l.idle = idle
+	}
+	l.mu.Unlock()
+	if hooks.drain != nil {
+		err = errors.Join(err, hooks.drain(ctx))
+	}
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-ctx.Done():
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
 func (l *moduleLifecycle) stopModule(ctx context.Context) error {
 	l.mu.Lock()
 	switch l.state {
 	case Closed:
-		err := l.stopErr
-		l.mu.Unlock()
-		return err
-	case Created:
-		l.state = Closed
-		l.cancel()
-		close(l.stop)
-		close(l.done)
-	case Starting, Ready, Recovering:
-		starting := l.state == Starting
-		l.state, l.drainCtx = Draining, ctx
-		close(l.stop)
-		if l.setupCancel != nil {
-			l.setupCancel()
-		}
-		if starting {
-			l.cancel()
-		}
-	}
-	l.mu.Unlock()
-	select {
-	case <-l.done:
-		l.mu.Lock()
 		defer l.mu.Unlock()
 		return l.stopErr
-	case <-ctx.Done():
-		l.cancel()
-		// Wait for resource ownership to be released; canceled setup and drain
-		// paths never wait for an uncooperative application handler.
-		<-l.done
-		return ctx.Err()
+	case Created:
+		l.finish(nil, nil)
+		l.mu.Unlock()
+		return nil
+	case Draining:
+		l.mu.Unlock()
+		select {
+		case <-l.done:
+			return l.stopErr
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	l.state, l.drainCtx = Draining, ctx
+	close(l.stop)
+	if l.setupCancel != nil {
+		l.setupCancel()
+	}
+	l.mu.Unlock()
+	// Only the first caller owns cancellation. Wait for resource release
+	// even if the deadline interrupted setup or an in-flight call.
+	cancel := context.AfterFunc(ctx, l.cancel)
+	defer cancel()
+	<-l.done
+	return l.stopErr
 }
 
 func callContext(ctx, lifetime context.Context) (context.Context, context.CancelFunc) {
@@ -300,7 +362,7 @@ func callContext(ctx, lifetime context.Context) (context.Context, context.Cancel
 
 // AMQP declarations have no context-aware variant. Cancellation stops the owner
 // immediately; a late setup result is disposed without ever activating it.
-func prepareWithContext(ctx context.Context, g *generation, prepare func(context.Context, *generation) (generationHooks, error)) (generationHooks, error) {
+func prepareWithContext(ctx context.Context, g *generation, prepare prepareGeneration) (generationHooks, error) {
 	type outcome struct {
 		hooks generationHooks
 		err   error

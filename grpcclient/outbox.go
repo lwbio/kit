@@ -82,6 +82,12 @@ func (c *Client) encodeMetadata(ctx context.Context, opts []AppendOption) (strin
 			return "", err
 		}
 	}
+	if c.cfg.auth != nil {
+		md.Delete("x-actor")
+		if actor := c.cfg.auth.ActorMetadata(ctx); actor != "" {
+			md.Set("x-actor", actor)
+		}
+	}
 	// JSON encodes byte slices as base64, including non-UTF8 -bin values.
 	encoded := make(map[string][][]byte, len(md))
 	for key, values := range md {

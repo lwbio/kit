@@ -370,3 +370,89 @@ func TestGracefulStop(t *testing.T) {
 		t.Fatal("inflight not completed")
 	}
 }
+
+func TestStopBudgetAndLeaseRecovery(t *testing.T) {
+	for _, mode := range []string{"caller", "worker"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			s := &mem{}
+			c := cfg()
+			c.Worker.DeliveryTimeout = time.Second
+			c.Worker.LeaseDuration = 2 * time.Second
+			if mode == "worker" {
+				c.Worker.ShutdownTimeout = 100 * time.Millisecond
+			}
+			entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			defer close(release)
+			route := Route{"grpc", "shutdown"}
+			o, err := NewWithStore(s, route, fn(func(ctx context.Context, _ Message) error {
+				close(entered)
+				<-ctx.Done()
+				close(canceled)
+				<-release // A late transport result must not finalize the expired claim.
+				return nil
+			}), WithConfig(c))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := o.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			appendTx(t, s, o, true, true, msg("shutdown"))
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			owner, stop := context.WithCancel(ctx)
+			defer stop()
+			done := make(chan error, 1)
+			go func() { done <- o.Stop(owner) }()
+			wait(t, func() bool { o.mu.Lock(); defer o.mu.Unlock(); return o.stopped != nil })
+			other, quit := context.WithCancel(ctx)
+			quit()
+			if err := o.Stop(other); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			select {
+			case <-canceled:
+				t.Fatal("second caller canceled the delivery")
+			default:
+			}
+			want := context.DeadlineExceeded
+			if mode == "caller" {
+				stop()
+				want = context.Canceled
+			}
+			if err := <-done; !errors.Is(err, want) {
+				t.Fatalf("stop: %v", err)
+			}
+			if err := o.Stop(ctx); !errors.Is(err, want) {
+				t.Fatalf("repeat: %v", err)
+			}
+			select {
+			case <-canceled:
+			case <-ctx.Done():
+				t.Fatal("delivery was not canceled")
+			}
+			if !s.all(StatusProcessing, 1) {
+				t.Fatal("canceled work lost its lease")
+			}
+			s.mu.Lock()
+			s.rows[0].LockedUntil = time.Now().Add(-time.Second)
+			s.mu.Unlock()
+			replacement, err := NewWithStore(s, route, fn(func(context.Context, Message) error { return nil }), WithConfig(c))
+			if err != nil {
+				t.Fatal(err)
+			}
+			start(t, replacement)
+			wait(t, func() bool { return s.all(StatusDelivered, 1) })
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.rows[0].Attempt != 2 || s.rows[0].Failures != 0 {
+				t.Fatal(s.rows[0])
+			}
+		})
+	}
+}

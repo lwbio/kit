@@ -15,17 +15,17 @@ import (
 )
 
 type Outbox struct {
-	store     Store
-	route     Route
-	transport Transport
-	config    Config
-	wake      chan struct{}
-	mu        sync.Mutex
-	cancel    context.CancelFunc
-	done      chan struct{}
-	stopErr   error
-	workerID  string
-	metrics   instruments
+	store                  Store
+	route                  Route
+	transport              Transport
+	config                 Config
+	wake                   chan struct{}
+	mu                     sync.Mutex
+	stopClaims, cancelWork context.CancelFunc
+	done, stopped          chan struct{}
+	stopErr                error
+	workerID               string
+	metrics                instruments
 }
 
 func New(tx transaction.Database, route Route, t Transport, opts ...Option) (*Outbox, error) {
@@ -118,31 +118,54 @@ func (o *Outbox) Start(ctx context.Context) error {
 		close(o.done)
 		return nil
 	}
-	run, cancel := context.WithCancel(context.Background())
-	o.cancel = cancel
+	run, stopClaims := context.WithCancel(context.Background())
+	work, cancelWork := context.WithCancel(context.Background())
+	o.stopClaims, o.cancelWork = stopClaims, cancelWork
 	go func() {
 		defer close(o.done)
-		defer cancel()
-		o.stopErr = o.loop(run)
+		defer cancelWork()
+		defer stopClaims()
+		o.loop(run, work)
 	}()
 	return nil
 }
+
+// Stop closes admission immediately. Only the first caller controls the drain
+// budget. Later callers can leave early without canceling in-flight deliveries.
 func (o *Outbox) Stop(ctx context.Context) error {
 	o.mu.Lock()
-	done := o.done
-	if o.cancel != nil {
-		o.cancel()
-	}
-	o.mu.Unlock()
-	if done == nil {
+	if o.stopClaims == nil {
+		o.mu.Unlock()
 		return nil
 	}
-	select {
-	case <-done:
-		return o.stopErr
-	case <-ctx.Done():
-		return ctx.Err()
+	if stopped := o.stopped; stopped != nil {
+		o.mu.Unlock()
+		select {
+		case <-stopped:
+			return o.stopErr
+		default:
+		}
+		select {
+		case <-stopped:
+			return o.stopErr
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	o.stopped = make(chan struct{})
+	ctx, cancel := context.WithTimeout(ctx, o.config.Worker.ShutdownTimeout)
+	defer cancel()
+	o.stopClaims()
+	o.mu.Unlock()
+
+	select {
+	case <-o.done:
+	case <-ctx.Done():
+		o.cancelWork()
+		o.stopErr = ctx.Err()
+	}
+	close(o.stopped)
+	return o.stopErr
 }
 
 // Requeue resets a dead message on this route while preserving its ID and attempt count.

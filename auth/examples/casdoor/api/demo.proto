@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package example.auth.v1;
+
+import "auth/options.proto";
+import "google/api/annotations.proto";
+
+option go_package = "github.com/lwbio/kit/auth/examples/casdoor/api;demo";
+
+// The BFF owns user permissions. Both operations use the same internal RPC.
+service Storefront {
+  rpc Read(StockRequest) returns (StockReply) {
+    option (google.api.http) = {get: "/api/stock"};
+    option (kit.auth.v1.permission) = {permissions: "stock.read"};
+  }
+  rpc PreviewWrite(StockRequest) returns (StockReply) {
+    option (google.api.http) = {
+      post: "/api/stock/preview"
+      body: "*"
+    };
+    option (kit.auth.v1.permission) = {permissions: "stock.write"};
+  }
+}
+
+// The internal service authenticates and authorizes its direct caller.
+service Inventory {
+  rpc Lookup(StockRequest) returns (StockReply);
+}
+
+message StockRequest {}
+message StockReply {
+  string sku = 1;
+  int32 available = 2;
+  string caller = 3;
+  string actor_type = 4;
+  string actor_id = 5;
+  string actor_name = 6;
+  string app_id = 7;
+}

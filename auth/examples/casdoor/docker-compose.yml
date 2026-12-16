@@ -1,0 +1,128 @@
+name: kit-auth-example
+
+services:
+  mysql:
+    image: mysql:8.0.46
+    environment:
+      MYSQL_DATABASE: casdoor
+      MYSQL_USER: kit
+      MYSQL_PASSWORD: kit-demo-mysql
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -u kit casdoor -e 'SELECT 1' >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  redis:
+    image: redis:8.2-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 15
+
+  # Generate per-installation secrets and a loopback certificate before startup.
+  init:
+    image: mysql:8.0.46
+    volumes:
+      - ./init_data.json:/template.json:ro
+      - seed:/seed
+      - credentials:/credentials
+      - trust:/trust
+      - private:/private
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        if [ ! -s /seed/admin ]; then openssl rand -hex 24 > /seed/admin; fi
+        if [ ! -s /credentials/client ]; then openssl rand -hex 32 > /credentials/client; fi
+        sed "s/__CLIENT_SECRET__/$$(cat /credentials/client)/g" /template.json > /seed/init_data.json
+        chown -R 1000:1000 /seed
+        if [ ! -s /private/tls.key ] || ! openssl x509 -checkend 86400 -noout -in /trust/tls.crt 2>/dev/null; then
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
+            -keyout /private/tls.key -out /trust/tls.crt -subj /CN=inventory \
+            -addext 'subjectAltName=IP:127.0.0.1' -addext 'extendedKeyUsage=serverAuth'
+        fi
+
+  # Browser and containers must agree on one issuer, even without DNS or /etc/hosts.
+  # Share Casdoor's network namespace and publish only these two loopback ports.
+  casdoor:
+    image: casbin/casdoor:v4.37.0
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18100:18100"
+      - "127.0.0.1:18101:18101"
+    environment:
+      driverName: mysql
+      dataSourceName: kit:kit-demo-mysql@tcp(mysql:3306)/
+      dbName: casdoor
+      origin: http://127.0.0.1:18100
+      initDataNewOnly: "true"
+      initDataFile: /seed/init_data.json
+    volumes:
+      - seed:/seed:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export initAdminPassword=$$(cat /seed/admin)
+        sed -i "s/^httpport .*/httpport = 18100/" /conf/app.conf
+        exec /server
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18100/api/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 45
+
+  inventory:
+    image: kit-auth-example:local
+    build:
+      context: ../../..
+      dockerfile: auth/examples/casdoor/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    network_mode: service:casdoor
+    depends_on:
+      casdoor:
+        condition: service_healthy
+    command: ["inventory"]
+    volumes:
+      - trust:/trust:ro
+      - private:/private:ro
+    healthcheck:
+      test: ["CMD", "/demo", "check-inventory"]
+      interval: 2s
+      retries: 30
+
+  bff:
+    image: kit-auth-example:local
+    pull_policy: never
+    network_mode: service:casdoor
+    depends_on:
+      inventory:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["bff"]
+    volumes:
+      - trust:/trust:ro
+      - credentials:/credentials:ro
+    healthcheck:
+      test: ["CMD", "/demo", "check-bff"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  mysql:
+  seed:
+  private:
+  credentials:
+  trust:

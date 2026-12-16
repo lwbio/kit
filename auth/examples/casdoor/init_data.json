@@ -1,0 +1,154 @@
+{
+  "organizations": [
+    {
+      "owner": "admin",
+      "name": "kit-demo",
+      "displayName": "Kit Demo",
+      "passwordType": "bcrypt",
+      "defaultApplication": "demo-web",
+      "defaultTokenFormat": "JWT",
+      "languages": [
+        "en"
+      ],
+      "accountItems": [
+        {
+          "name": "Organization",
+          "visible": true,
+          "viewRule": "Public",
+          "modifyRule": "Admin"
+        },
+        {
+          "name": "ID",
+          "visible": true,
+          "viewRule": "Public",
+          "modifyRule": "Immutable"
+        },
+        {
+          "name": "Name",
+          "visible": true,
+          "viewRule": "Public",
+          "modifyRule": "Admin"
+        },
+        {
+          "name": "Display name",
+          "visible": true,
+          "viewRule": "Public",
+          "modifyRule": "Self"
+        },
+        {
+          "name": "Password",
+          "visible": true,
+          "viewRule": "Self",
+          "modifyRule": "Self"
+        },
+        {
+          "name": "Email",
+          "visible": true,
+          "viewRule": "Public",
+          "modifyRule": "Self"
+        },
+        {
+          "name": "Is admin",
+          "visible": true,
+          "viewRule": "Admin",
+          "modifyRule": "Admin"
+        },
+        {
+          "name": "Is forbidden",
+          "visible": true,
+          "viewRule": "Admin",
+          "modifyRule": "Admin"
+        },
+        {
+          "name": "Is deleted",
+          "visible": true,
+          "viewRule": "Admin",
+          "modifyRule": "Admin"
+        }
+      ]
+    }
+  ],
+  "applications": [
+    {
+      "owner": "admin",
+      "name": "demo-web",
+      "displayName": "Kit Demo",
+      "organization": "kit-demo",
+      "cert": "cert-built-in",
+      "enablePassword": true,
+      "enableSigninSession": true,
+      "enableSignUp": false,
+      "clientId": "demo-web",
+      "clientSecret": "__CLIENT_SECRET__",
+      "providers": [],
+      "grantTypes": [
+        "authorization_code",
+        "client_credentials"
+      ],
+      "redirectUris": [
+        "http://127.0.0.1:18101/auth/callback",
+        "http://127.0.0.1:18101/"
+      ],
+      "signinMethods": [
+        {
+          "name": "Password",
+          "displayName": "Password",
+          "rule": "All"
+        }
+      ],
+      "tokenFormat": "JWT",
+      "expireInHours": 1,
+      "backchannelLogoutUri": "http://127.0.0.1:18101/auth/backchannel-logout"
+    }
+  ],
+  "users": [
+    {
+      "owner": "kit-demo",
+      "name": "reader",
+      "type": "normal-user",
+      "password": "KitDemo!2026",
+      "displayName": "Demo Reader",
+      "isAdmin": false,
+      "signupApplication": "demo-web",
+      "email": "reader@example.test"
+    }
+  ],
+  "models": [
+    {
+      "owner": "kit-demo",
+      "name": "stock-model",
+      "displayName": "Kit Model",
+      "modelText": "[request_definition]\nr = sub, obj, act\n[policy_definition]\np = sub, obj, act\n[policy_effect]\ne = some(where (p.eft == allow))\n[matchers]\nm = r.sub == p.sub && r.obj == p.obj && r.act == p.act"
+    }
+  ],
+  "adapters": [
+    {
+      "owner": "kit-demo",
+      "name": "stock-adapter",
+      "table": "kit_stock_rules",
+      "useSameDb": true,
+      "type": "Database"
+    }
+  ],
+  "permissions": [
+    {
+      "owner": "kit-demo",
+      "name": "stock",
+      "displayName": "Read stock",
+      "model": "kit-demo/stock-model",
+      "adapter": "kit-demo/stock-adapter",
+      "isEnabled": true,
+      "effect": "Allow",
+      "resourceType": "API",
+      "users": [
+        "user:__READER_ID__"
+      ],
+      "resources": [
+        "stock"
+      ],
+      "actions": [
+        "read"
+      ]
+    }
+  ]
+}

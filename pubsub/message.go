@@ -22,11 +22,12 @@ const (
 )
 
 var (
-	ErrUnavailable = transport.ErrUnavailable
-	ErrUnknown     = transport.ErrUnknown
-	ErrUnroutable  = transport.ErrUnroutable
-	ErrNack        = transport.ErrNack
-	ErrClosed      = errors.New("pubsub: runtime closed")
+	ErrUnavailable    = transport.ErrUnavailable
+	ErrUnknown        = transport.ErrUnknown
+	ErrUnroutable     = transport.ErrUnroutable
+	ErrNack           = transport.ErrNack
+	ErrClosed         = errors.New("pubsub: closed")
+	ErrAlreadyStarted = errors.New("pubsub: already started")
 )
 
 // Failure contains a safe public error, never an internal error or stack trace.

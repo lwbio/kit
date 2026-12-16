@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 )
 
 var (
@@ -30,7 +31,14 @@ var (
 	ErrClosed         = errors.New("grpcclient: client stopped")
 )
 
+// AuthProvider separates transport credentials from durable audit metadata.
+type AuthProvider interface {
+	Credentials(audience string) (credentials.PerRPCCredentials, error)
+	ActorMetadata(context.Context) string
+}
+
 type config struct {
+	auth                               AuthProvider
 	serviceName, endpoint, destination string
 	discovery                          registry.Discovery
 	conn                               *grpc.ClientConn
@@ -80,6 +88,19 @@ func WithTLSConfig(cfg *tls.Config) Option {
 		return nil
 	}
 }
+
+// WithAuth uses the service name as the target audience. The attached
+// credentials require TLS on both unary and streaming calls.
+func WithAuth(provider AuthProvider) Option {
+	return func(c *config) error {
+		if provider == nil || c.auth != nil {
+			return errors.New("grpcclient: expected one auth provider")
+		}
+		c.auth = provider
+		return nil
+	}
+}
+
 func WithPerRPCCredentials(creds credentials.PerRPCCredentials) Option {
 	return func(c *config) error { c.credentials = creds; return nil }
 }
@@ -171,6 +192,21 @@ func New(opts ...Option) (*Client, error) {
 	}
 	if cfg.conn == nil && cfg.endpoint == "" && !cfg.outbox.WriteOnly {
 		return nil, ErrNoConnection
+	}
+	if cfg.auth != nil {
+		if cfg.credentials != nil || cfg.insecure {
+			return nil, errors.New("grpcclient: WithAuth conflicts with insecure transport or explicit credentials")
+		}
+		if cfg.conn != nil || cfg.endpoint != "" {
+			creds, err := cfg.auth.Credentials(cfg.serviceName)
+			if err != nil {
+				return nil, err
+			}
+			if creds == nil || !creds.RequireTransportSecurity() {
+				return nil, errors.New("grpcclient: secure credentials required")
+			}
+			cfg.credentials = creds
+		}
 	}
 	c := &Client{cfg: cfg, conn: cfg.conn}
 	if cfg.database != nil {
@@ -303,6 +339,25 @@ func (c *Client) callOptions(opts []grpc.CallOption) []grpc.CallOption {
 	return append(opts[:len(opts):len(opts)], grpc.PerRPCCredentials(c.cfg.credentials))
 }
 
+// Never import an untrusted actor or a user's credential from outgoing metadata.
+func (c *Client) authContext(ctx context.Context) context.Context {
+	if c.cfg.auth == nil {
+		return ctx
+	}
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if md == nil {
+		md = metadata.MD{}
+	}
+	md.Delete("authorization")
+	md.Delete("proxy-authorization")
+	md.Delete("cookie")
+	md.Delete("x-actor")
+	if actor := c.cfg.auth.ActorMetadata(ctx); actor != "" {
+		md.Set("x-actor", actor)
+	}
+	return metadata.NewOutgoingContext(ctx, md)
+}
+
 func (c *Client) Invoke(ctx context.Context, method string, req, reply any, opts ...grpc.CallOption) error {
 	if err := c.admit(); err != nil {
 		return err
@@ -310,7 +365,7 @@ func (c *Client) Invoke(ctx context.Context, method string, req, reply any, opts
 	defer c.calls.Done()
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.timeout)
 	defer cancel()
-	return c.invoke(ctx, method, req, reply, c.cfg.direct, opts...)
+	return c.invoke(c.authContext(ctx), method, req, reply, c.cfg.direct, opts...)
 }
 
 func (c *Client) invoke(ctx context.Context, method string, req, reply any, ms []middleware.Middleware, opts ...grpc.CallOption) error {
@@ -330,7 +385,7 @@ func (c *Client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method st
 	}
 	done := sync.OnceFunc(c.calls.Done)
 	opts = append(opts[:len(opts):len(opts)], grpc.OnFinish(func(error) { done() }))
-	stream, err := c.conn.NewStream(ctx, desc, method, c.callOptions(opts)...)
+	stream, err := c.conn.NewStream(c.authContext(ctx), desc, method, c.callOptions(opts)...)
 	if err != nil {
 		done()
 	}

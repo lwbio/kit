@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kit Auth · 库存联调</title>
+<style>
+:root{font:16px/1.6 system-ui,sans-serif;color:#173331;background:#f1f5f4;--green:#016956}
+*{box-sizing:border-box}body{margin:0}main{max-width:950px;margin:auto;padding:42px 24px}
+header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #cadad5;padding-bottom:20px}b{letter-spacing:.06em}small,code{font:13px/1.6 ui-monospace,monospace;color:#48665d}
+h1{margin:38px 0 6px;font-size:clamp(26px,4vw,39px);letter-spacing:-.035em}
+p{margin:4px 0 22px;color:#47625f}section{background:white;border:1px solid #d4e2de;border-radius:15px;padding:24px;margin-top:18px}
+button,a{display:inline-block;background:white;border:1px solid #c0d5cf;color:var(--green);font:inherit;font-size:14px;font-weight:600;padding:9px 14px;border-radius:8px;cursor:pointer;text-decoration:none}
+.primary{background:var(--green);border-color:var(--green);color:white}button:hover,a:hover{filter:brightness(.94)}
+[hidden]{display:none}nav{justify-content:flex-start;margin:20px 0}
+pre{margin:0;background:#142c2a;color:#d3f9ec;border-radius:10px;overflow-wrap:anywhere;white-space:pre-wrap;padding:20px;font:14px/1.65 ui-monospace,monospace;min-height:135px}
+#result{margin:0 0 10px}#user{font-size:20px}#session{overflow-wrap:anywhere}
+</style>
+<main>
+<header><b>KIT / AUTH</b><small>Casdoor → BFF → Inventory</small></header>
+<h1>库存服务联调</h1>
+<p>通过 Casdoor 登录，查看 BFF 的权限判断和库存服务收到的操作人。</p>
+<section>
+<div class="row">
+<strong id="user">正在检查会话…</strong>
+<a class="primary" href="/auth/login" id="login">登录 Casdoor ↗</a>
+<div id="actions" hidden>
+<button data-out="/auth/logout">退出当前会话</button>
+<button data-out="/auth/logout-all">退出所有设备</button>
+<button data-out="/auth/logout" data-sso>单点退出</button>
+</div>
+</div>
+<small id="session"></small>
+</section>
+<section>
+<strong>接口验证</strong>
+<p>默认账号只有读取权限。写入预览只验证权限，不会更改库存。</p>
+<nav>
+<button data-path="/auth/me">当前用户</button>
+<button data-path="/auth/permissions">权限列表</button>
+<button data-path="/api/stock" class="primary">读取库存</button>
+<button data-path="/api/stock/preview">写入预览</button>
+</nav>
+<div id="result"><code id="status"></code></div>
+<pre id="output" aria-live="polite"></pre>
+</section>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+async function request(path,body){
+ const method=body?'POST':'GET';
+ const res=await fetch(path,body?{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const value=await res.json();
+ el('status').textContent=method+' '+path+'  ·  HTTP '+res.status;
+ el('output').textContent=JSON.stringify(value,null,2);
+ if(res.status===401)show(null);
+ return res.ok?value:null;
+}
+function show(user){
+ el('login').hidden=!!user;
+ el('actions').hidden=!user;
+ el('user').textContent=user?(user.display_name||user.username||user.user_id):'尚未登录';
+ el('session').textContent=user?'User ID  '+user.user_id:'本地演示账号  reader  /  KitDemo!2026';
+}
+function failed(e){el('output').textContent=e.message}
+for(const btn of document.querySelectorAll('button[data-path]')){
+ btn.onclick=()=>request(btn.dataset.path,btn.dataset.path.endsWith('/preview')?{}:null).catch(failed);
+}
+for(const btn of document.querySelectorAll('button[data-out]')){
+ btn.onclick=()=>request(btn.dataset.out,{single_logout:btn.hasAttribute('data-sso')})
+ .then(r=>{if(r)location.replace(r.redirect_url)}).catch(failed);
+}
+request('/auth/me').then(show).catch(failed);
+</script>
+</html>

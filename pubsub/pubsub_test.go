@@ -636,7 +636,7 @@ func TestRuntimeOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, option := range []PublisherOption{nil, WithNamespace("invalid.namespace"), WithPublishTimeout(-time.Second)} {
+	for _, option := range []PublisherOption{nil, WithNamespace("invalid.namespace"), WithPublishTimeout(-time.Second), WithShutdownTimeout(0)} {
 		if _, err := NewPublisher(r, option); err == nil {
 			t.Fatal("invalid publisher option accepted")
 		}
@@ -669,8 +669,8 @@ func TestRuntimeOptions(t *testing.T) {
 	if p.State() != Closed {
 		t.Fatal("Stop before Start did not close object")
 	}
-	if err := p.Start(context.Background()); err == nil {
-		t.Fatal("stopped object restarted")
+	if err := p.Start(context.Background()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("start after stop: %v", err)
 	}
 	if _, err := NewPublisher(r); err != nil {
 		t.Fatal("new object could not reuse Runtime")
@@ -1226,6 +1226,25 @@ func TestBrokerTransactionalPublishing(t *testing.T) {
 	check(ch.QueueBind(queue.Name, "items.created", exchange, false, nil))
 	check(publisher.Start(ctx))
 	eventually(t, ctx, func() bool { return publisher.State() == Ready })
+	check(other.Start(ctx))
+	eventually(t, ctx, func() bool { return other.State() == Ready })
+	// A relay start failure must release only the new Publisher's lease.
+	failed, err := NewPublisher(runtime, WithOutbox(tx, outbox.WithWriteOnly()))
+	check(err)
+	check(failed.box.Start(ctx))
+	if err := failed.Start(ctx); !errors.Is(err, outbox.ErrAlreadyRunning) || failed.State() != Closed {
+		t.Fatalf("relay start rollback: %v, %s", err, failed.State())
+	}
+	check(failed.Stop(ctx))
+	runtime.mu.Lock()
+	users := runtime.users
+	runtime.mu.Unlock()
+	if users != 2 || publisher.State() != Ready || other.State() != Ready {
+		t.Fatalf("unexpected lease count or peer state: %d %s %s", users, publisher.State(), other.State())
+	}
+	if _, err := other.Publish(ctx, event, payload); err != nil {
+		t.Fatalf("write-only outbox blocked direct publish: %v", err)
+	}
 	check(tx.ExecTx(ctx, func(ctx context.Context) error {
 		if _, err := publisher.Append(ctx, event, payload, WithMessageID(name+"_ignore")); err != nil {
 			return err
@@ -1252,6 +1271,18 @@ func TestBrokerTransactionalPublishing(t *testing.T) {
 	if !status("_other", outbox.StatusPending, 0) {
 		t.Fatal("claimed another destination")
 	}
+	g, _, complete, err := publisher.life.begin()
+	check(err)
+	complete()
+	check(g.session.Conn.Close())
+	eventually(t, ctx, func() bool { return publisher.State() == Recovering })
+	check(tx.ExecTx(ctx, func(ctx context.Context) error {
+		_, err := publisher.Append(ctx, event, payload, WithMessageID(name+"_recover"), WithRoutingKey("items.created"), WithErrorOnUnroutable())
+		return err
+	}))
+	eventually(t, ctx, func() bool {
+		return publisher.State() == Ready && other.State() == Ready && status("_recover", outbox.StatusDelivered, 1)
+	})
 	check(publisher.Stop(ctx))
 	check(tx.ExecTx(ctx, func(ctx context.Context) error {
 		_, err := publisher.Append(ctx, event, payload, WithMessageID(name+"_after"))
@@ -1277,5 +1308,230 @@ func TestBrokerTransactionalPublishing(t *testing.T) {
 	}
 	if !status("_after", outbox.StatusPending, 0) {
 		t.Fatal("post-stop append failed")
+	}
+}
+
+// Pause between Claim and AMQP admission to exercise the shutdown handoff.
+type pausedDelivery struct {
+	amqpDelivery
+	entered, release chan struct{}
+}
+
+func (d pausedDelivery) Deliver(ctx context.Context, m outbox.Message) error {
+	select {
+	case d.entered <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-d.release:
+		return d.amqpDelivery.Deliver(ctx, m)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestBrokerStopDuringMiddlewareAndClaim(t *testing.T) {
+	dsn, url := os.Getenv("PUBSUB_TEST_MYSQL_DSN"), os.Getenv("PUBSUB_TEST_AMQP_URL")
+	if dsn == "" || url == "" {
+		t.Skip("requires disposable MySQL and RabbitMQ instances")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := gorm.Open(mysql.Open(dsn))
+	check(err)
+	pool, err := db.DB()
+	check(err)
+	defer pool.Close()
+	tx, err := gormtx.New(db)
+	check(err)
+	check(outbox.Migrate(ctx, tx))
+	r, err := New(url)
+	check(err)
+	ns := "stop_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	event := v1.Event_EVENT_ITEM_CREATED
+	payload := &v1.ItemCreatedEvent{Id: ns}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var direct atomic.Int32
+	p, err := NewPublisher(r, WithNamespace(ns), WithEvents(event), WithPublisherMiddleware(func(next PublishHandler) PublishHandler {
+		return func(ctx context.Context, m Publication) error {
+			if !m.Transactional() {
+				if direct.Add(1) > 1 {
+					return errors.New("new publish reached middleware during drain")
+				}
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return next(ctx, m)
+		}
+	}))
+	check(err)
+	gate := pausedDelivery{amqpDelivery{p}, make(chan struct{}), make(chan struct{})}
+	p.box, err = outbox.New(tx, outbox.Route{Transport: "amqp", Destination: ns}, gate, outbox.WithFallbackInterval(50*time.Millisecond))
+	check(err)
+	defer p.Stop(ctx)
+	check(p.Start(ctx))
+	if err := p.Start(ctx); !errors.Is(err, ErrAlreadyStarted) {
+		t.Fatal(err)
+	}
+	eventually(t, ctx, func() bool { return p.State() == Ready })
+	conn, err := amqp.Dial(url)
+	check(err)
+	defer conn.Close()
+	ch, err := conn.Channel()
+	check(err)
+	defer ch.Close()
+	ex := protocol.Exchange(ns, "kit.testing.v1.ItemCreatedEvent")
+	defer ch.ExchangeDelete(ex, false, false)
+	q, err := ch.QueueDeclare("", false, true, true, false, nil)
+	check(err)
+	check(ch.QueueBind(q.Name, "#", ex, false, nil))
+	appendEvent := func(id string) error {
+		return tx.ExecTx(ctx, func(ctx context.Context) error {
+			_, err := p.Append(ctx, event, payload, WithMessageID(ns+id), WithErrorOnUnroutable())
+			return err
+		})
+	}
+	check(appendEvent("_claimed"))
+	select {
+	case <-gate.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	sent := make(chan error, 1)
+	go func() {
+		_, err := p.Publish(ctx, event, payload, WithMessageID(ns+"_direct"), WithErrorOnUnroutable())
+		sent <- err
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- p.Stop(ctx) }()
+	eventually(t, ctx, func() bool { return p.State() == Draining })
+	short, quit := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer quit()
+	if err := p.Stop(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second stop: %v", err)
+	}
+	if _, err := p.Publish(ctx, event, payload); !errors.Is(err, ErrUnavailable) || direct.Load() != 1 {
+		t.Fatalf("admission: %v", err)
+	}
+	check(appendEvent("_later"))
+	close(gate.release)
+	status := func(id string, want outbox.Status) bool {
+		var got outbox.Status
+		check(pool.QueryRowContext(ctx, "SELECT status FROM outbox_messages WHERE message_id=?", ns+id).Scan(&got))
+		return got == want
+	}
+	eventually(t, ctx, func() bool { return status("_claimed", outbox.StatusDelivered) })
+	if p.State() != Draining {
+		t.Fatal("stopped before middleware returned")
+	}
+	close(release)
+	check(<-sent)
+	check(<-stopped)
+	check(p.Stop(ctx))
+	if p.State() != Closed || !status("_later", outbox.StatusPending) {
+		t.Fatal("unexpected state after drain")
+	}
+	for _, id := range []string{"_claimed", "_direct"} {
+		m, ok, err := ch.Get(q.Name, true)
+		check(err)
+		if !ok || m.MessageId != ns+id {
+			t.Fatalf("expected %s, got %s", id, m.MessageId)
+		}
+	}
+
+	// Interrupt the next owner after Claim. Leave locked_until untouched so
+	// recovery has to wait for the actual MySQL lease to expire.
+	interrupted, err := NewPublisher(r, WithNamespace(ns), WithShutdownTimeout(50*time.Millisecond))
+	check(err)
+	defer interrupted.Stop(ctx)
+	paused := pausedDelivery{amqpDelivery{interrupted}, make(chan struct{}), make(chan struct{})}
+	cfg := outbox.DefaultConfig()
+	cfg.Worker.StoreTimeout = 400 * time.Millisecond
+	cfg.Worker.DeliveryTimeout = time.Second
+	cfg.Worker.LeaseDuration = 2 * time.Second
+	cfg.Worker.FallbackInterval = 50 * time.Millisecond
+	interrupted.box, err = outbox.New(tx, outbox.Route{Transport: "amqp", Destination: ns}, paused, outbox.WithConfig(cfg))
+	check(err)
+	check(interrupted.Start(ctx))
+	select {
+	case <-paused.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := interrupted.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) || !status("_later", outbox.StatusProcessing) {
+		t.Fatalf("expected timed-out delivery with an outstanding lease, got %v", err)
+	}
+	replacement, err := NewPublisher(r, WithNamespace(ns), WithDestinationName(ns), WithOutbox(tx, outbox.WithRelayOnly()))
+	check(err)
+	defer replacement.Stop(ctx)
+	check(replacement.Start(ctx))
+	eventually(t, ctx, func() bool { return status("_later", outbox.StatusDelivered) })
+	var attempts, failures int
+	check(pool.QueryRowContext(ctx, "SELECT attempt_count, failure_count FROM outbox_messages WHERE message_id=?", ns+"_later").Scan(&attempts, &failures))
+	m, ok, err := ch.Get(q.Name, true)
+	check(err)
+	if attempts != 2 || failures != 0 || !ok || m.MessageId != ns+"_later" {
+		t.Fatalf("recovery: attempts=%d failures=%d message=%q", attempts, failures, m.MessageId)
+	}
+}
+
+func TestBrokerPublisherShutdownTimeout(t *testing.T) {
+	url := os.Getenv("PUBSUB_TEST_AMQP_URL")
+	if url == "" {
+		t.Skip("requires RabbitMQ")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r, err := New(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	p, err := NewPublisher(r, WithShutdownTimeout(50*time.Millisecond), WithPublisherMiddleware(func(next PublishHandler) PublishHandler {
+		return func(ctx context.Context, m Publication) error {
+			close(entered)
+			<-release
+			return next(ctx, m)
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := p.Publish(ctx, v1.Event_EVENT_ITEM_CREATED, &v1.ItemCreatedEvent{}); done <- err }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	err = p.Stop(ctx)
+	close(release)
+	if !errors.Is(err, context.DeadlineExceeded) || p.State() != Closed || ctx.Err() != nil {
+		t.Fatalf("shutdown: %v %s", err, p.State())
+	}
+	if err := <-done; err == nil {
+		t.Fatal("late publication succeeded")
+	}
+	if !errors.Is(p.Stop(ctx), context.DeadlineExceeded) {
+		t.Fatal("lost stop result")
 	}
 }

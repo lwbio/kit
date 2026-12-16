@@ -20,10 +20,8 @@ func (o *Outbox) observe(ctx context.Context, v Observation) {
 		func() { defer func() { _ = recover() }(); o.config.Observer.Observe(ctx, v) }()
 	}
 }
-func (o *Outbox) loop(ctx context.Context) error {
+func (o *Outbox) loop(ctx, work context.Context) {
 	w := o.config.Worker
-	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancel()
 	completed := make(chan struct{}, w.Concurrency)
 	active := 0
 	tick := time.NewTicker(w.FallbackInterval)
@@ -109,20 +107,20 @@ func (o *Outbox) loop(ctx context.Context) error {
 			o.observe(ctx, Observation{Type: "cleanup", Err: e})
 		}
 	}
-	deadline := time.NewTimer(w.ShutdownTimeout)
-	defer deadline.Stop()
 	for active > 0 {
 		select {
 		case <-completed:
 			active--
-		case <-deadline.C:
-			cancel()
-			return fmt.Errorf("outbox: shutdown timeout with %d in-flight deliveries", active)
+		case <-work.Done():
+			return
 		}
 	}
-	return nil
 }
+
 func (o *Outbox) dispatch(ctx context.Context, r Record) {
+	if ctx.Err() != nil {
+		return
+	}
 	start := time.Now()
 	ctx = propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier(r.Message.Headers))
 	ctx, span := otel.Tracer("github.com/lwbio/kit/outbox").Start(ctx, "outbox.deliver")
@@ -142,6 +140,11 @@ func (o *Outbox) dispatch(ctx context.Context, r Record) {
 		return o.transport.Deliver(q, r.Message)
 	}()
 	cancel()
+	// Once shutdown expires, leave the claim for lease recovery. A late
+	// transport result must not consume a retry or overwrite another claim.
+	if ctx.Err() != nil {
+		return
+	}
 	res := o.result(r, e)
 	q, cancel = context.WithTimeout(ctx, o.config.Worker.StoreTimeout)
 	err := o.store.Complete(q, res)

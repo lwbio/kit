@@ -15,16 +15,17 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/lwbio/kit/auth/provider"
 )
 
-type Config struct {
+type JWTConfig struct {
 	Issuer   string
 	Audience string
 	JWKSURL  string
 }
 
 var (
-	errInvalid = errors.New("auth: invalid token")
+	errInvalid = provider.ErrInvalid
 	errJWKS    = errors.New("auth: JWKS unavailable")
 )
 
@@ -41,7 +42,7 @@ type Verifier struct {
 	refresh       sync.Mutex
 }
 
-func NewVerifier(cfg Config) (*Verifier, error) {
+func NewVerifier(cfg JWTConfig) (*Verifier, error) {
 	if strings.TrimSpace(cfg.Issuer) == "" || strings.TrimSpace(cfg.Audience) == "" {
 		return nil, errors.New("auth: issuer and audience are required")
 	}
@@ -63,27 +64,32 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 	}, nil
 }
 
-// Verify validates a compact RS256 JWT and uses its subject as the user ID.
-func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
+// Verify validates signature, issuer, target audience and lifetime. Use a
+// dedicated API audience distinct from all ID token and machine audiences.
+func (v *Verifier) Verify(ctx context.Context, raw string) (*Principal, error) {
+	extra := make(map[string]any)
 	if len(raw) > 16384 || strings.ContainsAny(raw, " \r\n\t") {
-		return Identity{}, errInvalid
+		return nil, errInvalid
 	}
 	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
 	if err != nil || len(token.Headers) != 1 || token.Headers[0].KeyID == "" {
-		return Identity{}, errInvalid
+		return nil, errInvalid
 	}
 	key, err := v.key(ctx, token.Headers[0].KeyID)
 	if err != nil {
-		return Identity{}, err
+		return nil, err
 	}
 	var claims jwt.Claims
-	if token.Claims(key, &claims) != nil || claims.Expiry == nil || strings.TrimSpace(claims.Subject) == "" {
-		return Identity{}, errInvalid
+	if token.Claims(key, &claims, &extra) != nil || claims.Expiry == nil || strings.TrimSpace(claims.Subject) == "" {
+		return nil, errInvalid
 	}
 	if claims.ValidateWithLeeway(v.expected, 0) != nil {
-		return Identity{}, errInvalid
+		return nil, errInvalid
 	}
-	return Identity{UserID: claims.Subject}, nil
+	if typ, ok := extra["tokenType"]; ok && typ != "access-token" {
+		return nil, errInvalid
+	}
+	return &Principal{Subject: claims.Subject, Issuer: claims.Issuer, Claims: extra}, nil
 }
 
 func (v *Verifier) cached(kid string) (*rsa.PublicKey, error) {

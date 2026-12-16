@@ -52,9 +52,6 @@ type SubscriberOption interface{ applySubscriber(*subscriberConfig) error }
 type subscriberOption func(*subscriberConfig) error
 
 func (o subscriberOption) applySubscriber(c *subscriberConfig) error { return o(c) }
-func WithShutdownTimeout(timeout time.Duration) SubscriberOption {
-	return subscriberOption(func(c *subscriberConfig) error { c.ShutdownTimeout = timeout; return nil })
-}
 func WithTransferTimeout(timeout time.Duration) SubscriberOption {
 	return subscriberOption(func(c *subscriberConfig) error { c.TransferTimeout = timeout; return nil })
 }
@@ -68,7 +65,7 @@ func NewSubscriber(r *Runtime, opts ...SubscriberOption) (*Subscriber, error) {
 	if r == nil {
 		return nil, fmt.Errorf("pubsub: runtime is required")
 	}
-	cfg := subscriberConfig{ShutdownTimeout: 15 * time.Second, TransferTimeout: 10 * time.Second}
+	cfg := subscriberConfig{ShutdownTimeout: defaultShutdownTimeout, TransferTimeout: 10 * time.Second}
 	for _, opt := range opts {
 		if opt == nil {
 			return nil, fmt.Errorf("nil subscriber option")
@@ -100,7 +97,7 @@ func NewSubscriber(r *Runtime, opts ...SubscriberOption) (*Subscriber, error) {
 
 var _ kratosTransport.Server = (*Subscriber)(nil)
 
-func (s *Subscriber) Start(ctx context.Context) error { return s.life.start(ctx, s.prepare) }
+func (s *Subscriber) Start(ctx context.Context) error { return s.life.start(ctx, s.prepare, nil) }
 func (s *Subscriber) Stop(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.ShutdownTimeout)
 	defer cancel()
@@ -249,7 +246,7 @@ func (s *Subscriber) Replay(ctx context.Context, subscriptionID string, m Messag
 	m.Attempt = 0
 	p := m.Publishing()
 	for key := range p.Headers {
-		if strings.HasPrefix(key, "pubsub-dead-") || (strings.HasPrefix(key, "x-") && key != UserIDHeader) {
+		if strings.HasPrefix(key, "pubsub-dead-") || (strings.HasPrefix(key, "x-") && key != ActorHeader) {
 			delete(p.Headers, key)
 		}
 	}

@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+package kit.auth.v1;
+
+import "auth/options.proto";
+import "google/api/annotations.proto";
+
+option go_package = "github.com/lwbio/kit/auth/api/v1;authv1";
+
+service AuthService {
+  rpc Login(LoginRequest) returns (LoginReply) {
+    option (google.api.http) = {get: "/auth/login"};
+    option (kit.auth.v1.public) = true;
+  }
+  rpc Callback(CallbackRequest) returns (CallbackReply) {
+    option (google.api.http) = {get: "/auth/callback"};
+    option (kit.auth.v1.public) = true;
+  }
+  rpc Me(MeRequest) returns (MeReply) {
+    option (google.api.http) = {get: "/auth/me"};
+    option (kit.auth.v1.authenticated) = true;
+  }
+  rpc Permissions(PermissionsRequest) returns (PermissionsReply) {
+    option (google.api.http) = {get: "/auth/permissions"};
+    option (kit.auth.v1.authenticated) = true;
+  }
+  rpc Logout(LogoutRequest) returns (LogoutReply) {
+    option (google.api.http) = {
+      post: "/auth/logout"
+      body: "*"
+    };
+    option (kit.auth.v1.public) = true;
+  }
+  rpc LogoutAll(LogoutAllRequest) returns (LogoutAllReply) {
+    option (google.api.http) = {
+      post: "/auth/logout-all"
+      body: "*"
+    };
+    option (kit.auth.v1.authenticated) = true;
+  }
+  rpc BackchannelLogout(BackchannelLogoutRequest) returns (BackchannelLogoutReply) {
+    option (google.api.http) = {
+      post: "/auth/backchannel-logout"
+      body: "*"
+    };
+    option (kit.auth.v1.public) = true;
+  }
+}
+
+message LoginRequest {
+  string return_to = 1;
+  bool reauth = 2;
+}
+message LoginReply {}
+message CallbackRequest {
+  string code = 1;
+  string state = 2;
+  string error = 3;
+  string error_description = 4;
+  string iss = 5;
+}
+message CallbackReply {}
+message MeRequest {}
+message MeReply {
+  string user_id = 1;
+  string username = 2;
+  string display_name = 3;
+  string avatar = 4;
+}
+message PermissionsRequest {}
+message PermissionsReply {
+  repeated string permissions = 1;
+}
+message LogoutRequest {
+  bool single_logout = 1;
+}
+message LogoutReply {
+  string redirect_url = 1;
+  bool single_logout_pending = 2;
+}
+message LogoutAllRequest {
+  bool single_logout = 1;
+}
+message LogoutAllReply {
+  string redirect_url = 1;
+  bool single_logout_pending = 2;
+}
+message BackchannelLogoutRequest {
+  string logout_token = 1;
+}
+message BackchannelLogoutReply {}

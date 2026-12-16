@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package kit.auth.v1;
+
+import "errors/errors.proto";
+
+option go_package = "github.com/lwbio/kit/auth/api/v1;authv1";
+
+enum ErrorReason {
+  AUTH_UNSPECIFIED = 0 [(errors.code) = 500];
+  UNAUTHENTICATED = 1 [(errors.code) = 401];
+  PERMISSION_DENIED = 2 [(errors.code) = 403];
+  INVALID_CREDENTIALS = 3 [(errors.code) = 401];
+  AMBIGUOUS_CREDENTIALS = 4 [(errors.code) = 400];
+  LOGIN_EXPIRED = 5 [(errors.code) = 401];
+  LOGIN_FAILED = 6 [(errors.code) = 401];
+  ACCOUNT_DISABLED = 7 [(errors.code) = 401];
+  INVALID_ORIGIN = 8 [(errors.code) = 403];
+  INVALID_LOGOUT_TOKEN = 9 [(errors.code) = 400];
+  AUTH_UNAVAILABLE = 10 [(errors.code) = 503];
+  POLICY_UNAVAILABLE = 11 [(errors.code) = 503];
+  INVALID_ACTOR = 12 [(errors.code) = 400];
+  MISSING_POLICY = 13 [(errors.code) = 403];
+  ACCESS_DENIED = 14 [(errors.code) = 403];
+  INVALID_RETURN_TO = 15 [(errors.code) = 400];
+}

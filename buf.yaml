@@ -1,6 +1,8 @@
 version: v2
 modules:
   - path: .
+    excludes: [.proto-deps]
+  - path: .proto-deps
 deps:
   - buf.build/googleapis/googleapis
   - buf.build/bufbuild/protovalidate

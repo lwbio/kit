@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package kit.auth.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/lwbio/kit/auth/authpb;authpb";
+
+enum Match {
+  ALL = 0;
+  ANY = 1;
+}
+
+message Permission {
+  repeated string permissions = 1;
+  Match match = 2;
+}
+
+// Set exactly one option per method of a BFF service.
+extend google.protobuf.MethodOptions {
+  bool public = 51001;
+  bool authenticated = 51002;
+  Permission permission = 51003;
+}

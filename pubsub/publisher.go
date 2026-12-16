@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lwbio/kit/outbox"
 	"github.com/lwbio/kit/pubsub/internal/protocol"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"google.golang.org/protobuf/proto"
@@ -30,19 +31,19 @@ type PublishHandler func(context.Context, Publication) error
 // Publication exposes the encoded event metadata and per-call writable headers.
 // The message payload and delivery mode remain under publisher control.
 type Publication struct {
-	Headers       amqp.Table
-	message       Message
-	transactional bool
-	options       publishOptions
+	Headers    amqp.Table
+	message    Message
+	generation *generation
+	options    publishOptions
 }
 
 func (p Publication) ID() string          { return p.message.ID }
 func (p Publication) Operation() string   { return p.message.Operation }
-func (p Publication) Transactional() bool { return p.transactional }
+func (p Publication) Transactional() bool { return p.generation == nil }
 
 type Publisher struct {
 	publish  PublishHandler
-	relay    *publisherRelay
+	box      *outbox.Outbox
 	runtime  *Runtime
 	life     *moduleLifecycle
 	cfg      publisherConfig
@@ -56,11 +57,11 @@ type Publisher struct {
 }
 type publisherConfig struct {
 	topologyConfig
-	transactional *transactionConfig
-	destination   string
-	Timeout       time.Duration
-	Events        []PbEvent
-	middleware    []PublisherMiddleware
+	transactional            *transactionConfig
+	destination              string
+	Timeout, ShutdownTimeout time.Duration
+	Events                   []PbEvent
+	middleware               []PublisherMiddleware
 }
 type PublisherOption interface{ applyPublisher(*publisherConfig) error }
 type publisherOption func(*publisherConfig) error
@@ -88,7 +89,7 @@ func NewPublisher(r *Runtime, opts ...PublisherOption) (*Publisher, error) {
 	if r == nil {
 		return nil, fmt.Errorf("pubsub: runtime is required")
 	}
-	cfg := publisherConfig{destination: "default", Timeout: 10 * time.Second}
+	cfg := publisherConfig{destination: "default", ShutdownTimeout: defaultShutdownTimeout, Timeout: 10 * time.Second}
 	for _, opt := range opts {
 		if opt == nil {
 			return nil, fmt.Errorf("nil publisher option")
@@ -100,8 +101,8 @@ func NewPublisher(r *Runtime, opts ...PublisherOption) (*Publisher, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	if cfg.Timeout <= 0 {
-		return nil, fmt.Errorf("publish timeout must be positive")
+	if cfg.Timeout <= 0 || cfg.ShutdownTimeout <= 0 {
+		return nil, fmt.Errorf("publisher timeouts must be positive")
 	}
 	deps := r.dependencies()
 	metrics, err := newModuleMetrics(deps.MeterProvider, cfg.Namespace)
@@ -128,7 +129,8 @@ func NewPublisher(r *Runtime, opts ...PublisherOption) (*Publisher, error) {
 		return nil, err
 	}
 	if cfg.transactional != nil {
-		p.relay, err = newPublisherRelay(p, cfg.transactional)
+		route := outbox.Route{Transport: "amqp", Destination: cfg.destination}
+		p.box, err = outbox.New(cfg.transactional.manager, route, amqpDelivery{p}, cfg.transactional.options...)
 		if err != nil {
 			return nil, err
 		}
@@ -139,15 +141,14 @@ func NewPublisher(r *Runtime, opts ...PublisherOption) (*Publisher, error) {
 var _ kratosTransport.Server = (*Publisher)(nil)
 
 func (p *Publisher) Start(ctx context.Context) error {
-	if p.relay != nil {
-		return p.startRelay(ctx)
+	if p.box != nil {
+		return p.life.start(ctx, p.prepare, p.box)
 	}
-	return p.life.start(ctx, p.prepare)
+	return p.life.start(ctx, p.prepare, nil)
 }
 func (p *Publisher) Stop(ctx context.Context) error {
-	if p.relay != nil {
-		return p.stopRelay(ctx)
-	}
+	ctx, cancel := context.WithTimeout(ctx, p.cfg.ShutdownTimeout)
+	defer cancel()
 	return p.life.stopModule(ctx)
 }
 func (p *Publisher) State() State     { return p.life.State() }
@@ -238,13 +239,19 @@ func (p *Publisher) Publish(ctx context.Context, event PbEvent, value proto.Mess
 	if p == nil || p.runtime == nil {
 		return "", fmt.Errorf("pubsub: publisher requires a runtime")
 	}
-	if p.relay != nil && p.relay.stopping.Load() {
-		return "", ErrUnavailable
+	g, lifetime, complete, err := p.life.begin()
+	if err != nil {
+		// Preserve a caller-supplied ID even when admission fails.
+		o, _ := preparePublishOptions(opts)
+		return o.messageID, err
 	}
-	return p.dispatch(ctx, event, value, opts, false)
+	defer complete()
+	ctx, cancel := callContext(ctx, lifetime)
+	defer cancel()
+	return p.dispatch(ctx, event, value, opts, g)
 }
 
-func (p *Publisher) dispatch(ctx context.Context, event PbEvent, value proto.Message, opts []PublishOption, transactional bool) (string, error) {
+func (p *Publisher) dispatch(ctx context.Context, event PbEvent, value proto.Message, opts []PublishOption, g *generation) (string, error) {
 	m, o, err := encodeEvent(event, value, opts)
 	if err != nil {
 		return o.messageID, err
@@ -252,7 +259,7 @@ func (p *Publisher) dispatch(ctx context.Context, event PbEvent, value proto.Mes
 	if len(p.cfg.middleware) > 0 && m.Headers == nil {
 		m.Headers = make(amqp.Table)
 	}
-	return m.ID, p.publish(ctx, Publication{Headers: m.Headers, message: m, transactional: transactional, options: o})
+	return m.ID, p.publish(ctx, Publication{Headers: m.Headers, message: m, generation: g, options: o})
 }
 
 func (p *Publisher) submit(ctx context.Context, req Publication) error {
@@ -266,11 +273,10 @@ func (p *Publisher) submit(ctx context.Context, req Publication) error {
 		}
 		req.message.Headers = snapshot.(amqp.Table)
 	}
-	if req.transactional {
+	if req.Transactional() {
 		return p.appendMessage(ctx, req.message, req.options)
 	}
-	_, err := p.publishMessage(ctx, req.message, req.options)
-	return err
+	return p.publishMessage(ctx, req.generation, req.message, req.options)
 }
 
 func encodeEvent(event PbEvent, value proto.Message, opts []PublishOption) (Message, publishOptions, error) {
@@ -356,16 +362,16 @@ func WithHeaders(headers amqp.Table) PublishOption {
 	})
 }
 
-// UserIDHeader is reserved for publisher middleware and survives dead-letter replay.
-const UserIDHeader = "x-user-id"
+// ActorHeader is reserved for publisher middleware and survives dead-letter replay.
+const ActorHeader = "x-actor"
 
 func validateHeaderNames(headers amqp.Table, middleware bool) error {
 	for key := range headers {
-		if middleware && key == UserIDHeader {
+		if middleware && key == ActorHeader {
 			continue
 		}
 		name := strings.ToLower(key)
-		if strings.HasPrefix(name, "pubsub-") || strings.HasPrefix(name, "x-") || name == "traceparent" || name == "tracestate" || name == "baggage" {
+		if name == "authorization" || name == "proxy-authorization" || name == "cookie" || strings.HasPrefix(name, "pubsub-") || strings.HasPrefix(name, "x-") || name == "traceparent" || name == "tracestate" || name == "baggage" {
 			return fmt.Errorf("pubsub: reserved header %q", key)
 		}
 	}
@@ -442,11 +448,7 @@ func cloneHeaderValue(value any, depth int, validate bool) (any, error) {
 	}
 }
 
-func (p *Publisher) publishMessage(ctx context.Context, m Message, options ...publishOptions) (id string, publishErr error) {
-	var o publishOptions
-	if len(options) > 0 {
-		o = options[0]
-	}
+func (p *Publisher) publishMessage(ctx context.Context, g *generation, m Message, o publishOptions) (publishErr error) {
 	start := time.Now()
 	submitted := false
 	defer func() {
@@ -458,32 +460,31 @@ func (p *Publisher) publishMessage(ctx context.Context, m Message, options ...pu
 		m.ID = uuid.NewString()
 	}
 	if err := m.Validate(); err != nil {
-		return m.ID, err
+		return err
 	}
-	g, lifetime, complete, err := p.life.begin()
-	if err != nil {
-		return m.ID, err
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	defer complete()
-	ctx, cancel := callContext(ctx, lifetime)
-	defer cancel()
+	if g.ctx.Err() != nil {
+		return ErrUnavailable
+	}
 	if len(protocol.Exchange(p.cfg.Namespace, m.Operation)) > 255 {
-		return m.ID, fmt.Errorf("pubsub: exchange name exceeds 255 bytes")
+		return fmt.Errorf("pubsub: exchange name exceeds 255 bytes")
 	}
 	if err := p.ensureExchange(ctx, g, m.Operation); err != nil {
-		return m.ID, err
+		return err
 	}
 	ex, key := protocol.Exchange(p.cfg.Namespace, m.Operation), o.routingKey
 	wire := m.Publishing()
 	submitted = true
-	err = p.sender.send(ctx, g, ex, key, true, wire)
+	err := p.sender.send(ctx, g, ex, key, true, wire)
 	if errors.Is(err, ErrUnroutable) {
 		p.logger.Warn("pubsub message unroutable", "event", m.Operation, "routing_key", key, "message_id", m.ID)
 		if !o.errorOnUnroutable {
 			err = nil
 		}
 	}
-	return m.ID, err
+	return err
 }
 
 // confirmedSender is the internal encoded-message seam used by both event

@@ -7,6 +7,19 @@ plugins:
     out: .
     opt: module=github.com/lwbio/kit
     include_imports: false
+    exclude_types: [kit.auth.v1.AuthService, example.auth.v1.Storefront]
   - local: ["go", "run", "./grpcclient/cmd/protoc-gen-go-grpc-outbox"]
+    exclude_types: [kit.auth.v1.AuthService, example.auth.v1.Storefront]
     out: .
     opt: module=github.com/lwbio/kit
+  - local: ["go", "run", "github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3@v3.0.0-20260526000039-30da04b769dc"]
+    out: .
+    opt: paths=source_relative
+    types: [kit.auth.v1.AuthService, example.auth.v1.Storefront]
+  - local: ["go", "run", "github.com/go-kratos/kratos/cmd/protoc-gen-go-errors/v3@v3.0.0-20261123032133-56cfd65deee9"]
+    out: .
+    opt: paths=source_relative
+    types: [kit.auth.v1.ErrorReason]
+inputs:
+  - directory: .
+    exclude_paths: [.proto-deps/errors]

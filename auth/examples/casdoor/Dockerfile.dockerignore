@@ -1,0 +1,15 @@
+**
+!go.mod
+!go.sum
+!auth/
+!aip/
+!grpcclient/
+!outbox/
+!pubsub/
+!transaction/
+!internal/
+!project/
+!stream/
+!validate/
+**/.env*
+**/*_test.go

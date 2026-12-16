@@ -3,6 +3,7 @@ syntax = "proto3";
 package kit.testing.v1;
 
 import "aip/list.proto";
+import "auth/options.proto";
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/field_info.proto";
@@ -297,5 +298,7 @@ message CreateOrderRequest {
 }
 
 service OrderService {
-  rpc CreateOrder(CreateOrderRequest) returns (google.protobuf.Empty);
+  rpc CreateOrder(CreateOrderRequest) returns (google.protobuf.Empty) {
+    option (kit.auth.v1.permission) = { permissions: "order.create" };
+  }
 }

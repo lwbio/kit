@@ -9,6 +9,7 @@ package testpb
 import (
 	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	_ "github.com/lwbio/kit/aip/aippb"
+	_ "github.com/lwbio/kit/auth/authpb"
 	_ "github.com/lwbio/kit/grpcclient/grpcclientpb"
 	_ "github.com/lwbio/kit/pubsub/pubsubpb"
 	_ "github.com/lwbio/kit/validate/validatepb"
@@ -995,7 +996,7 @@ var File_internal_testpb_fixture_proto protoreflect.FileDescriptor
 
 const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\n" +
-	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\x0eaip/list.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1bgoogle/api/field_info.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\x1a\x17validate/validate.proto\"\xd5\x03\n" +
+	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\x0eaip/list.proto\x1a\x12auth/options.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1bgoogle/api/field_info.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\x1a\x17validate/validate.proto\"\xd5\x03\n" +
 	"\x04Item\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\bR\x04name\x12!\n" +
 	"\x05title\x18\x02 \x01(\tB\v\xe2A\x01\x01\xbaH\x04r\x02\x18\x14R\x05title\x12&\n" +
@@ -1108,9 +1109,10 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"WatchItems\x12!.kit.testing.v1.WatchItemsRequest\x1a\x14.kit.testing.v1.Item0\x01\x12G\n" +
 	"\tSyncItems\x12 .kit.testing.v1.SyncItemsRequest\x1a\x14.kit.testing.v1.Item(\x010\x012e\n" +
 	"\x10InventoryService\x12Q\n" +
-	"\fReserveStock\x12#.kit.testing.v1.ReserveStockRequest\x1a\x16.google.protobuf.Empty\"\x04\x88\xb5\x18\x012Y\n" +
-	"\fOrderService\x12I\n" +
-	"\vCreateOrder\x12\".kit.testing.v1.CreateOrderRequest\x1a\x16.google.protobuf.EmptyBv\xeaAF\n" +
+	"\fReserveStock\x12#.kit.testing.v1.ReserveStockRequest\x1a\x16.google.protobuf.Empty\"\x04\x88\xb5\x18\x012m\n" +
+	"\fOrderService\x12]\n" +
+	"\vCreateOrder\x12\".kit.testing.v1.CreateOrderRequest\x1a\x16.google.protobuf.Empty\"\x12\xda\xf3\x18\x0e\n" +
+	"\forder.createBv\xeaAF\n" +
 	"\x1dtesting.kit.lwbio.com/Project\x12\x12projects/{project}*\bprojects2\aprojectZ+github.com/lwbio/kit/internal/testpb;testpbb\x06proto3"
 
 var (

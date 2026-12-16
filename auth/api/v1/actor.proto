@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package kit.auth.v1;
+
+option go_package = "github.com/lwbio/kit/auth/api/v1;authv1";
+
+// Audit origin shared by RPC metadata and durable messages.
+message Actor {
+  string type = 1;
+  string id = 2;
+  string name = 3;
+  string tenant_id = 4;
+  string app_id = 5;
+}
