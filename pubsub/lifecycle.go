@@ -84,7 +84,7 @@ type backgroundTask interface {
 
 type prepareGeneration func(context.Context, *generation) (generationHooks, error)
 
-func (l *moduleLifecycle) start(ctx context.Context, prepare prepareGeneration, task backgroundTask) error {
+func (l *moduleLifecycle) start(ctx context.Context, prepare prepareGeneration, task backgroundTask, retryStartup func(error) bool) error {
 	l.mu.Lock()
 	switch l.state {
 	case Closed, Draining:
@@ -113,13 +113,14 @@ func (l *moduleLifecycle) start(ctx context.Context, prepare prepareGeneration, 
 		go l.run(lease, prepare, task, nil)
 		return nil
 	}
-	pending := &startup{ctx: ctx, result: make(chan error, 1), detach: context.AfterFunc(ctx, l.cancel)}
+	pending := &startup{ctx: ctx, result: make(chan error, 1), detach: context.AfterFunc(ctx, l.cancel), retry: retryStartup}
 	go l.run(lease, prepare, nil, pending)
 	l.mu.Unlock()
 	return <-pending.result
 }
 
 type startup struct {
+	retry  func(error) bool
 	ctx    context.Context
 	result chan error
 	detach func() bool
@@ -212,7 +213,11 @@ func (l *moduleLifecycle) run(lease *connectionLease, prepare prepareGeneration,
 			err = setupCtx.Err()
 		}
 		if pending != nil {
-			pending.detach()
+			// Retain cancellation while initial setup is retrying. Detach only
+			// once setup succeeds; a terminal failure detaches on exit.
+			if err == nil {
+				pending.detach()
+			}
 			// Cancellation may already have won the race with detach.
 			if cause := pending.ctx.Err(); cause != nil {
 				err = cause
@@ -222,11 +227,14 @@ func (l *moduleLifecycle) run(lease *connectionLease, prepare prepareGeneration,
 			l.lastErr = err
 			l.mu.Unlock()
 			cleanup()
-			if pending != nil {
+			if pending != nil && (pending.retry == nil || !pending.retry(err)) {
 				resultErr = err
 				return
 			}
 			if !waitBackoff(l.ctx, l.stop, backoff) {
+				if pending != nil {
+					resultErr = ErrClosed
+				}
 				return
 			}
 			backoff = min(2*backoff, 30*time.Second)

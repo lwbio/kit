@@ -2,6 +2,7 @@ package pubsub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	kratosTransport "github.com/go-kratos/kratos/v3/transport"
 	"github.com/lwbio/kit/pubsub/internal/protocol"
@@ -97,7 +98,17 @@ func NewSubscriber(r *Runtime, opts ...SubscriberOption) (*Subscriber, error) {
 
 var _ kratosTransport.Server = (*Subscriber)(nil)
 
-func (s *Subscriber) Start(ctx context.Context) error { return s.life.start(ctx, s.prepare, nil) }
+// Start waits for bindings and consumers. Missing topology (AMQP 404) is retried
+// with backoff until it exists, ctx is cancelled, or Stop is called. Declaration
+// conflicts and other setup errors remain terminal.
+func (s *Subscriber) Start(ctx context.Context) error {
+	return s.life.start(ctx, s.prepare, nil, retryMissingTopology)
+}
+
+func retryMissingTopology(err error) bool {
+	var brokerErr *amqp.Error
+	return errors.As(err, &brokerErr) && brokerErr.Code == amqp.NotFound
+}
 func (s *Subscriber) Stop(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.ShutdownTimeout)
 	defer cancel()

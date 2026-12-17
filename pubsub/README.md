@@ -98,7 +98,12 @@ own `Start`, `Stop`, `State`, and `LastError`. Starting one never starts another
 Publisher.Start waits for initial declarations in direct mode. With Outbox
 enabled, it starts the connection in the background. Check `Publisher.State()`
 for `Ready` before relying on predeclared exchanges. Subscriber.Start waits for
-its own bindings and consumers.
+its own bindings and consumers. If initial setup encounters missing topology
+(AMQP 404), it retries with exponential backoff from 1s up to 30s. A subscriber
+can therefore start before its publisher declares the exchange. It remains
+Starting, with the latest error available through LastError, until setup succeeds.
+Cancelling the startup context or calling Stop interrupts the retry. Incompatible
+declarations (such as AMQP 406) and other initial setup errors remain terminal.
 
 The first active object acquires the shared connection. The last object to
 stop releases it. A new object can reuse the same Runtime. Registration

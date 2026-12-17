@@ -879,9 +879,10 @@ func TestBrokerStartFailureStopRaceAndRuntimeReuse(t *testing.T) {
 		return s
 	}
 	failed := makeWaiting("deadline")
-	err = failed.Start(ctx)
-	var brokerErr *amqp.Error
-	if !errors.As(err, &brokerErr) || brokerErr.Code != 404 || failed.State() != Closed || failed.LastError() == nil {
+	deadline, done := context.WithTimeout(ctx, 500*time.Millisecond)
+	err = failed.Start(deadline)
+	done()
+	if !errors.Is(err, context.DeadlineExceeded) || failed.State() != Closed || failed.LastError() == nil {
 		t.Fatalf("missing exchange: %s %v", failed.State(), err)
 	}
 	if err := failed.Start(ctx); err == nil {

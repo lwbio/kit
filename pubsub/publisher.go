@@ -142,9 +142,9 @@ var _ kratosTransport.Server = (*Publisher)(nil)
 
 func (p *Publisher) Start(ctx context.Context) error {
 	if p.box != nil {
-		return p.life.start(ctx, p.prepare, p.box)
+		return p.life.start(ctx, p.prepare, p.box, nil)
 	}
-	return p.life.start(ctx, p.prepare, nil)
+	return p.life.start(ctx, p.prepare, nil, nil)
 }
 func (p *Publisher) Stop(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.ShutdownTimeout)
