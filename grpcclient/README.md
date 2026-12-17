@@ -35,6 +35,11 @@ Borrowed connections retain their interceptors and retry policy.
 
 ## Transactional gRPC
 
+The `kit.grpcclient.v1.outbox` method option uses field 52001. Projects upgrading
+from field 50001 must regenerate their protobuf descriptors and outbox clients
+with the updated `grpcclient/options.proto`. Field 50001 conflicts with
+`protomcp.v1.tool`. The RPC request and response wire formats are unchanged.
+
 Use a normal generated client when the caller needs the reply. For a command
 that can run after commit, opt in on the method in your service definition.
 

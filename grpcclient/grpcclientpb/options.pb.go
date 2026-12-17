@@ -25,9 +25,9 @@ var file_grpcclient_options_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
 		ExtensionType: (*bool)(nil),
-		Field:         50001,
+		Field:         52001,
 		Name:          "kit.grpcclient.v1.outbox",
-		Tag:           "varint,50001,opt,name=outbox",
+		Tag:           "varint,52001,opt,name=outbox",
 		Filename:      "grpcclient/options.proto",
 	},
 }
@@ -36,7 +36,7 @@ var file_grpcclient_options_proto_extTypes = []protoimpl.ExtensionInfo{
 var (
 	// Generates a transactional client method for this unary RPC.
 	//
-	// optional bool outbox = 50001;
+	// optional bool outbox = 52001;
 	E_Outbox = &file_grpcclient_options_proto_extTypes[0]
 )
 
@@ -45,7 +45,7 @@ var File_grpcclient_options_proto protoreflect.FileDescriptor
 const file_grpcclient_options_proto_rawDesc = "" +
 	"\n" +
 	"\x18grpcclient/options.proto\x12\x11kit.grpcclient.v1\x1a google/protobuf/descriptor.proto:8\n" +
-	"\x06outbox\x12\x1e.google.protobuf.MethodOptions\x18ц\x03 \x01(\bR\x06outboxB;Z9github.com/lwbio/kit/grpcclient/grpcclientpb;grpcclientpbb\x06proto3"
+	"\x06outbox\x12\x1e.google.protobuf.MethodOptions\x18\xa1\x96\x03 \x01(\bR\x06outboxB;Z9github.com/lwbio/kit/grpcclient/grpcclientpb;grpcclientpbb\x06proto3"
 
 var file_grpcclient_options_proto_goTypes = []any{
 	(*descriptorpb.MethodOptions)(nil), // 0: google.protobuf.MethodOptions

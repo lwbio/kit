@@ -8,5 +8,5 @@ option go_package = "github.com/lwbio/kit/grpcclient/grpcclientpb;grpcclientpb";
 
 extend google.protobuf.MethodOptions {
   // Generates a transactional client method for this unary RPC.
-  bool outbox = 50001;
+  bool outbox = 52001;
 }

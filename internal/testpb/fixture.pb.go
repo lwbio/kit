@@ -1098,7 +1098,7 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x13EVENT_ORDER_CREATED\x10\x04\x1a$\xda\xf6\x05 kit.testing.v1.OrderCreatedEvent2\x82\x04\n" +
 	"\vItemService\x12K\n" +
 	"\n" +
-	"CreateItem\x12!.kit.testing.v1.CreateItemRequest\x1a\x14.kit.testing.v1.Item\"\x04\x88\xb5\x18\x01\x12E\n" +
+	"CreateItem\x12!.kit.testing.v1.CreateItemRequest\x1a\x14.kit.testing.v1.Item\"\x04\x88\xb2\x19\x01\x12E\n" +
 	"\n" +
 	"UpdateItem\x12!.kit.testing.v1.UpdateItemRequest\x1a\x14.kit.testing.v1.Item\x12G\n" +
 	"\n" +
@@ -1109,7 +1109,7 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"WatchItems\x12!.kit.testing.v1.WatchItemsRequest\x1a\x14.kit.testing.v1.Item0\x01\x12G\n" +
 	"\tSyncItems\x12 .kit.testing.v1.SyncItemsRequest\x1a\x14.kit.testing.v1.Item(\x010\x012e\n" +
 	"\x10InventoryService\x12Q\n" +
-	"\fReserveStock\x12#.kit.testing.v1.ReserveStockRequest\x1a\x16.google.protobuf.Empty\"\x04\x88\xb5\x18\x012m\n" +
+	"\fReserveStock\x12#.kit.testing.v1.ReserveStockRequest\x1a\x16.google.protobuf.Empty\"\x04\x88\xb2\x19\x012m\n" +
 	"\fOrderService\x12]\n" +
 	"\vCreateOrder\x12\".kit.testing.v1.CreateOrderRequest\x1a\x16.google.protobuf.Empty\"\x12\xda\xf3\x18\x0e\n" +
 	"\forder.createBv\xeaAF\n" +
