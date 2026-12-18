@@ -5,19 +5,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"buf.build/go/protovalidate"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/middleware"
 	kratosvalidate "github.com/go-kratos/kratos/v3/middleware/validate"
+	"github.com/lwbio/kit/aip"
+	"github.com/lwbio/kit/internal/fieldoptions"
 	api "google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
-	"strings"
 )
 
 var engine = sync.OnceValues(func() (protovalidate.Validator, error) {
@@ -42,7 +44,7 @@ func compile(inputs []protoreflect.MessageDescriptor) (protovalidate.Validator, 
 		return nil, err
 	}
 	for _, input := range inputs {
-		if err := checkMasks(input, make(map[protoreflect.FullName]bool)); err != nil {
+		if err := aip.CheckRules(input); err != nil {
 			return nil, err
 		}
 		err := v.Validate(dynamicpb.NewMessage(input))
@@ -106,24 +108,6 @@ func StreamInterceptor() grpc.StreamServerInterceptor {
 	}
 }
 
-func checkMasks(d protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) error {
-	if seen[d.FullName()] {
-		return nil
-	}
-	seen[d.FullName()] = true
-	if _, err := maskFor(d); err != nil {
-		return err
-	}
-	for i := 0; i < d.Fields().Len(); i++ {
-		if child := d.Fields().Get(i).Message(); child != nil {
-			if err := checkMasks(child, seen); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 type selectionFilter struct {
 	selected map[proto.Message]map[protoreflect.Name]bool
 	err      error
@@ -131,17 +115,11 @@ type selectionFilter struct {
 
 func requestFilter(msg proto.Message) (*selectionFilter, error) {
 	f := &selectionFilter{selected: make(map[proto.Message]map[protoreflect.Name]bool)}
-	ref := msg.ProtoReflect()
-	rule, err := maskFor(ref.Descriptor())
+	target, paths, err := aip.ResolveUpdateMask(msg)
 	if err != nil {
 		return nil, err
 	}
-	if rule != nil {
-		paths, err := rule.resolve(ref)
-		if err != nil {
-			return nil, err
-		}
-		target := ref.Get(rule.object).Message()
+	if target != nil {
 		f.selected[target.Interface()] = make(map[protoreflect.Name]bool)
 		for _, path := range paths {
 			f.selectPath(target, path)
@@ -167,18 +145,18 @@ func (f *selectionFilter) ShouldValidate(msg protoreflect.Message, d protoreflec
 	if !ok {
 		return true
 	}
-	if delegated(field) || behavior(field, api.FieldBehavior_OUTPUT_ONLY) {
+	if fieldoptions.IgnoreAlways(field) || fieldoptions.HasBehavior(field, api.FieldBehavior_OUTPUT_ONLY) {
 		return false
 	}
 	selected, update := f.selected[msg.Interface()]
-	identifier := behavior(field, api.FieldBehavior_IDENTIFIER)
+	identifier := fieldoptions.HasBehavior(field, api.FieldBehavior_IDENTIFIER)
 	if update && !identifier && !selected[field.Name()] {
 		return false
 	}
 	if identifier && !update && !msg.Has(field) {
 		return false
 	}
-	if (behavior(field, api.FieldBehavior_REQUIRED) || (identifier && update)) && !msg.Has(field) && f.err == nil {
+	if (fieldoptions.HasBehavior(field, api.FieldBehavior_REQUIRED) || (identifier && update)) && !msg.Has(field) && f.err == nil {
 		f.err = fmt.Errorf("%s: required field is missing", field.FullName())
 	}
 	return true

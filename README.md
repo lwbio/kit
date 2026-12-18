@@ -7,8 +7,8 @@ services. Import packages under `github.com/lwbio/kit`.
 
 | Package | Purpose |
 | --- | --- |
-| [aip](aip/README.md), [aip/gormquery](aip/gormquery/README.md), [resourcename](resourcename/README.md) | List queries, cursor pagination and resource name generation |
-| [aip/filtering](aip/filtering/README.md), [aip/pagination](aip/pagination/README.md) | In-memory predicates and query-bound page tokens |
+| [aip](aip/README.md), [aip/gormquery](aip/README.md#gorm-queries), [resourcename](resourcename/README.md) | List queries, update masks, cursor pagination and resource name generation |
+| [aip/filtering](aip/README.md#in-memory-filtering), [aip.NewPager](aip/README.md#pagination) | In-memory predicates and query-bound page tokens |
 | [auth](auth/README.md) | User sessions, service authentication, authorization and audit actors |
 | [grpcclient](grpcclient/README.md), [stream](stream/README.md) | Shared gRPC connections, transactional RPCs and streaming |
 | [idem](idem/README.md) | Request idempotency and replay with Redis or SQL |
@@ -21,8 +21,8 @@ services. Import packages under `github.com/lwbio/kit`.
 
 ## Examples
 
-Run `make examples-local` for ten Go-only demonstrations. Run `make examples`
-for all seventeen module examples, including seven that use [Docker Compose](compose.examples.yaml).
+Run `make examples-local` for seven Go-only demonstrations. Run `make examples`
+for all fourteen example runs, including seven that use [Docker Compose](compose.examples.yaml).
 The latter starts dedicated MySQL, Redis and RabbitMQ containers on loopback
 ports 18306, 18379 and 18672. Run `make examples-down` to remove these containers
 and their disposable data volumes afterward. Each package guide includes an individual command.
@@ -34,8 +34,8 @@ The interactive [Casdoor demo](auth/examples/casdoor/README.md) runs separately.
 ## Development
 
 Go packages, the resource name generator, and shared Proto sources are versioned
-together. When generating a consumer API, read `auth/options.proto`, `aip/list.proto`,
-`pubsub/pubsub.proto`, and `validate/validate.proto` from the same module version
+together. When generating a consumer API, read `auth/options.proto`, `aip/aip.proto`,
+and `pubsub/pubsub.proto` from the same module version
 used at runtime. The source import paths are relative to the module root.
 
 To work on the library, install the Go version in `go.mod` and Buf. Run

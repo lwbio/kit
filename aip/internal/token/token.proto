@@ -1,0 +1,12 @@
+syntax = "proto3";
+package kit.aip.internal.v1;
+
+option go_package = "github.com/lwbio/kit/aip/internal/token;token";
+
+// PageToken contains the last visible row's sort values in effective order.
+message PageToken {
+  uint32 version = 1;
+  bytes query_hash = 2;
+  repeated bytes values = 3;
+  int64 expires_at = 4;
+}

@@ -1,171 +1,82 @@
+// Package gormquery maps filter expressions, ordering and explicit updates to GORM.
 package gormquery
 
 import (
-	"context"
 	"fmt"
 	"reflect"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lwbio/kit/aip/pagination"
-	"go.einride.tech/aip/filtering"
-	"go.einride.tech/aip/ordering"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 )
 
-// Policy declares extra sortable columns and columns excluded from explicit updates.
-// Primary keys are always sortable and never writable. Methods must be deterministic
-// and safe to call on a zero value.
-type Policy interface {
-	SortableFields() []string
-	ReadOnlyFields() []string
-}
-
-var models sync.Map
-
-// model derives storage fields from GORM metadata. API aliases belong upstream.
-type model[T any] struct {
-	pager[T]
-	Types    map[string]string
+type model struct {
+	types    map[string]string
 	columns  map[string]any
 	writable map[string]*schema.Field
 }
 
-func modelFor[T Policy](db *gorm.DB) (*model[T], error) {
+var models sync.Map
+
+func modelFor[T any](db *gorm.DB) (*model, error) {
 	if reflect.TypeFor[T]().Kind() != reflect.Struct {
-		return nil, fmt.Errorf("query policy must use a struct value receiver")
+		return nil, fmt.Errorf("expected a GORM struct model")
 	}
 	var row T
-	statement := &gorm.Statement{DB: db}
-	if err := statement.Parse(&row); err != nil {
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(&row); err != nil {
 		return nil, err
 	}
-	s := statement.Schema
+	s := stmt.Schema
 	if cached, ok := models.Load(s); ok {
-		return cached.(*model[T]), nil
+		return cached.(*model), nil
 	}
-	sortable := row.SortableFields()
-	readonly := map[string]bool{}
-	for _, name := range row.ReadOnlyFields() {
-		if s.FieldsByDBName[name] == nil {
-			return nil, fmt.Errorf("unknown read-only field %q", name)
+	m := &model{types: map[string]string{}, columns: map[string]any{}, writable: map[string]*schema.Field{}}
+	for name, f := range s.FieldsByDBName {
+		if !f.PrimaryKey && f.Updatable {
+			m.writable[name] = f
 		}
-		readonly[name] = true
-	}
-	var writable []string
-	for name, field := range s.FieldsByDBName {
-		if !field.PrimaryKey && field.Updatable && !readonly[name] {
-			writable = append(writable, name)
+		if typ := columnType(f.FieldType); typ != "" && f.Readable {
+			m.types[name] = typ
+			m.columns[name] = clause.Column{Name: name}
 		}
 	}
-	m := &model[T]{pager: pager[T]{Fields: map[string]field[T]{}}, Types: map[string]string{}, columns: map[string]any{}, writable: map[string]*schema.Field{}}
-	for _, f := range s.Fields {
-		if f.DBName == "" {
-			continue
+	if policy, ok := any(row).(Policy); ok {
+		for _, name := range policy.ReadOnlyFields() {
+			if s.FieldsByDBName[name] == nil {
+				return nil, fmt.Errorf("unknown read-only field %q", name)
+			}
+			delete(m.writable, name)
 		}
-		field, err := modelField[T](f)
-		if err != nil {
-			continue
-		}
-		m.Fields[f.DBName] = field
-		m.Types[f.DBName] = field.Type
-		m.columns[f.DBName] = clause.Column{Name: f.DBName}
-	}
-	for _, key := range s.PrimaryFields {
-		m.Unique = append(m.Unique, key.DBName)
-	}
-	allowed := map[string]bool{}
-	for _, name := range append(append([]string{}, sortable...), m.Unique...) {
-		field, ok := m.Fields[name]
-		if !ok || field.Encode == nil {
-			return nil, fmt.Errorf("unsupported sort field %q", name)
-		}
-		allowed[name] = true
-	}
-	for name, field := range m.Fields {
-		if !allowed[name] {
-			field.Encode = nil
-			field.Decode = nil
-			m.Fields[name] = field
-		}
-	}
-	for _, name := range writable {
-		f := s.FieldsByDBName[name]
-		if f == nil || f.PrimaryKey || !f.Updatable {
-			return nil, fmt.Errorf("unsupported update field %q", name)
-		}
-		m.writable[name] = f
-	}
-	if _, err := m.order(ordering.OrderBy{}); err != nil {
-		return nil, err
 	}
 	actual, _ := models.LoadOrStore(s, m)
-	return actual.(*model[T]), nil
+	return actual.(*model), nil
 }
 
-func modelField[T any](f *schema.Field) (field[T], error) {
-	get := func(row T) any { value, _ := f.ValueOf(context.Background(), reflect.ValueOf(row)); return value }
-	typ := f.FieldType
-	if typ.Kind() == reflect.Pointer {
-		return field[T]{}, fmt.Errorf("nullable field")
+func columnType(t reflect.Type) string {
+	switch t {
+	case reflect.TypeFor[time.Time]():
+		return "time"
+	case reflect.TypeFor[uuid.UUID]():
+		return "string"
 	}
-	if typ == reflect.TypeFor[time.Time]() {
-		return timeField(f.DBName, func(row T) time.Time { return get(row).(time.Time) }), nil
-	}
-	if typ == reflect.TypeFor[uuid.UUID]() {
-		return uuidField(f.DBName, func(row T) uuid.UUID { return get(row).(uuid.UUID) }), nil
-	}
-	switch typ.Kind() {
+	switch t.Kind() {
 	case reflect.String:
-		return stringField(f.DBName, func(row T) string { return reflect.ValueOf(get(row)).String() }), nil
+		return "string"
 	case reflect.Bool:
-		return field[T]{Field: Field{Column: f.DBName, Type: "bool"}, Encode: func(row T) string { return strconv.FormatBool(reflect.ValueOf(get(row)).Bool()) }, Decode: func(s string) (any, error) { return strconv.ParseBool(s) }}, nil
+		return "bool"
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return field[T]{Field: Field{Column: f.DBName, Type: "int"}, Encode: func(row T) string { return strconv.FormatInt(reflect.ValueOf(get(row)).Int(), 10) }, Decode: func(s string) (any, error) { return strconv.ParseInt(s, 10, typ.Bits()) }}, nil
+		return "int"
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "uint"
+	case reflect.Float32, reflect.Float64:
+		return "float"
 	}
-	return field[T]{}, fmt.Errorf("unsupported field %s", f.Name)
+	return ""
 }
 
-// Updates returns only explicitly allowed columns, retaining zero values.
-func (m *model[T]) Updates(ctx context.Context, row *T, fields []string) (map[string]any, error) {
-	values := make(map[string]any, len(fields))
-	for _, name := range fields {
-		field := m.writable[name]
-		if field == nil {
-			return nil, invalid("unsupported update field " + name)
-		}
-		value, _ := field.ValueOf(ctx, reflect.ValueOf(row))
-		values[name] = value
-	}
-	return values, nil
-}
-
-// Validate checks policy and warms the model cache using this DB's schema.
-func Validate[T Policy](db *gorm.DB) error { _, err := modelFor[T](db); return err }
-
-// Filter derives the field and column mappings from the GORM model.
-func Filter[T Policy](db *gorm.DB, f filtering.Filter) (clause.Expression, error) {
-	m, err := modelFor[T](db)
-	if err != nil {
-		return nil, err
-	}
-	return Parse(f, m.Types, m.columns)
-}
-func Find[T Policy](db *gorm.DB, order ordering.OrderBy, page pagination.Page) ([]T, *pagination.Cursor, error) {
-	m, err := modelFor[T](db)
-	if err != nil {
-		return nil, nil, err
-	}
-	return m.Find(db, order, page)
-}
-func Updates[T Policy](db *gorm.DB, row *T, fields []string) (map[string]any, error) {
-	m, err := modelFor[T](db)
-	if err != nil {
-		return nil, err
-	}
-	return m.Updates(db.Statement.Context, row, fields)
-}
+// Validate checks the model and warms the schema cache.
+func Validate[T any](db *gorm.DB) error { _, err := modelFor[T](db); return err }

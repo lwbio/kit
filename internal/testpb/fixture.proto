@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package kit.testing.v1;
 
-import "aip/list.proto";
+import "aip/aip.proto";
 import "auth/options.proto";
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
@@ -12,7 +12,6 @@ import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 import "grpcclient/options.proto";
 import "pubsub/pubsub.proto";
-import "validate/validate.proto";
 
 option go_package = "github.com/lwbio/kit/internal/testpb;testpb";
 option (google.api.resource_definition) = {
@@ -127,9 +126,9 @@ message UpdateItemRequest {
 
   google.protobuf.FieldMask update_mask = 2 [
     (google.api.field_behavior) = OPTIONAL,
-    (validate.v1.fieldmask) = {
-      object: "item"
-      rules: [
+    (aip.v1.fieldmask) = {
+      resource: "kit.testing.v1.Item"
+      fields: [
         "title",
         "content",
         "completed"
@@ -208,7 +207,7 @@ message SyncItemsRequest {
 
   Item item = 2 [
     (google.api.field_behavior) = OPTIONAL,
-    (validate.v1.delegated) = true
+    (buf.validate.field).ignore = IGNORE_ALWAYS
   ];
 
   string name = 3 [
@@ -218,7 +217,7 @@ message SyncItemsRequest {
 
   google.protobuf.FieldMask update_mask = 4 [
     (google.api.field_behavior) = OPTIONAL,
-    (validate.v1.delegated) = true
+    (buf.validate.field).ignore = IGNORE_ALWAYS
   ];
 
   string request_id = 5 [

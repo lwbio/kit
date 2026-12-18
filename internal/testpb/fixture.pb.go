@@ -12,7 +12,6 @@ import (
 	_ "github.com/lwbio/kit/auth/authpb"
 	_ "github.com/lwbio/kit/grpcclient/grpcclientpb"
 	_ "github.com/lwbio/kit/pubsub/pubsubpb"
-	_ "github.com/lwbio/kit/validate/validatepb"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -996,7 +995,7 @@ var File_internal_testpb_fixture_proto protoreflect.FileDescriptor
 
 const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\n" +
-	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\x0eaip/list.proto\x1a\x12auth/options.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\x1a\x17validate/validate.proto\"\xd5\x03\n" +
+	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\raip/aip.proto\x1a\x12auth/options.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\"\xd5\x03\n" +
 	"\x04Item\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\bR\x04name\x12!\n" +
 	"\x05title\x18\x02 \x01(\tB\v\xe2A\x01\x01\xbaH\x04r\x02\x18\x14R\x05title\x12&\n" +
@@ -1031,11 +1030,11 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x06filter\x18\x03 \x01(\tBR\xe2A\x01\x01¦\x1dJ\n" +
 	"\x13kit.testing.v1.Item\x12\x05title\x12\acontent\x12\tcompleted\x12\vcreate_time\x12\vupdate_timeR\x06filter\x12Y\n" +
 	"\border_by\x18\x04 \x01(\tB>\xe2A\x01\x01ʦ\x1d6\n" +
-	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\xa0\x02\n" +
+	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\xaf\x02\n" +
 	"\x11UpdateItemRequest\x12.\n" +
-	"\x04item\x18\x01 \x01(\v2\x14.kit.testing.v1.ItemB\x04\xe2A\x01\x02R\x04item\x12f\n" +
-	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskB)\xe2A\x01\x01\xb2\xa6\x1d!\n" +
-	"\x04item\x12\x05title\x12\acontent\x12\tcompletedR\n" +
+	"\x04item\x18\x01 \x01(\v2\x14.kit.testing.v1.ItemB\x04\xe2A\x01\x02R\x04item\x12u\n" +
+	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskB8\xe2A\x01\x01Ҧ\x1d0\n" +
+	"\x13kit.testing.v1.Item\x12\x05title\x12\acontent\x12\tcompletedR\n" +
 	"updateMask\x12s\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\"\xc1\x01\n" +
@@ -1053,15 +1052,17 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x06filter\x18\x03 \x01(\tBR\xe2A\x01\x01¦\x1dJ\n" +
 	"\x13kit.testing.v1.Item\x12\x05title\x12\acontent\x12\tcompleted\x12\vcreate_time\x12\vupdate_timeR\x06filter\x12Y\n" +
 	"\border_by\x18\x04 \x01(\tB>\xe2A\x01\x01ʦ\x1d6\n" +
-	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\xcd\x03\n" +
+	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\xd1\x03\n" +
 	"\x10SyncItemsRequest\x12r\n" +
 	"\x06parent\x18\x06 \x01(\tBZ\xe2A\x01\x01\xfaA\x1f\n" +
 	"\x1dtesting.kit.lwbio.com/Project\xbaH1\xd8\x01\x01r,2*^projects/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$R\x06parent\x12\x1c\n" +
-	"\x06action\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x06action\x122\n" +
-	"\x04item\x18\x02 \x01(\v2\x14.kit.testing.v1.ItemB\b\xe2A\x01\x01\xb8\xa6\x1d\x01R\x04item\x127\n" +
+	"\x06action\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x06action\x124\n" +
+	"\x04item\x18\x02 \x01(\v2\x14.kit.testing.v1.ItemB\n" +
+	"\xe2A\x01\x01\xbaH\x03\xd8\x01\x03R\x04item\x127\n" +
 	"\x04name\x18\x03 \x01(\tB#\xe2A\x01\x01\xfaA\x1c\n" +
-	"\x1atesting.kit.lwbio.com/ItemR\x04name\x12E\n" +
-	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskB\b\xe2A\x01\x01\xb8\xa6\x1d\x01R\n" +
+	"\x1atesting.kit.lwbio.com/ItemR\x04name\x12G\n" +
+	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskB\n" +
+	"\xe2A\x01\x01\xbaH\x03\xd8\x01\x03R\n" +
 	"updateMask\x12s\n" +
 	"\n" +
 	"request_id\x18\x05 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\"\x87\x01\n" +

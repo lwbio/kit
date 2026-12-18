@@ -3,22 +3,36 @@ package gormquery
 import (
 	"fmt"
 
+	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/lwbio/kit/aip/filtering"
-	aip "go.einride.tech/aip/filtering"
+	expr "google.golang.org/genproto/googleapis/api/expr/v1alpha1"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// Field is shared storage metadata for filtering, ordering and pagination.
-// A resource may override its filter expression (e.g. a full resource name)
-// without changing the physical column used for ordering.
-type Field struct {
-	Column string
-	Type   string
+// Filter applies a client and/or server expression using mapped columns and bound values.
+func Filter[T any](f *expr.Expr) func(*gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if f == nil {
+			return db
+		}
+		m, err := modelFor[T](db)
+		if err != nil {
+			db.AddError(err)
+			return db
+		}
+		condition, err := Parse(f, m.types, m.columns)
+		if err != nil {
+			db.AddError(errors.BadRequest("INVALID_LIST_ARGUMENT", err.Error()))
+			return db
+		}
+		return db.Where(condition)
+	}
 }
 
 // Parse builds a WHERE expression. Fields and columns are trusted application
 // configuration; filter literals are always bound parameters.
-func Parse(f aip.Filter, fields map[string]string, columns map[string]any) (clause.Expression, error) {
+func Parse(f *expr.Expr, fields map[string]string, columns map[string]any) (clause.Expression, error) {
 	for name := range fields {
 		if columns[name] == nil {
 			return nil, fmt.Errorf("missing filter column %q", name)
@@ -47,7 +61,9 @@ func expression(p *filtering.Predicate, columns map[string]any) clause.Expressio
 		case "or":
 			return clause.Or(children...)
 		default:
-			return clause.Not(children...)
+			// clause.Not flattens an AND and can join a nested OR to its
+			// siblings with OR. Negate the complete child expression instead.
+			return clause.Expr{SQL: "NOT (?)", Vars: []any{children[0]}}
 		}
 	}
 	operand := func(o filtering.Operand) any {
