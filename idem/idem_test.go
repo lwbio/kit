@@ -3,464 +3,206 @@ package idem
 import (
 	"context"
 	"errors"
-	"os"
+	"reflect"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 
-	kerrors "github.com/go-kratos/kratos/v3/errors"
-	"github.com/go-kratos/kratos/v3/middleware"
 	"github.com/go-kratos/kratos/v3/transport"
 	"github.com/google/uuid"
-	v1 "github.com/lwbio/kit/internal/testpb"
-	"github.com/redis/go-redis/v9"
+	pb "github.com/lwbio/kit/internal/testpb"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
-const (
-	operationCreateItem = "/kit.testing.v1.ItemService/CreateItem"
-	operationUpdateItem = "/kit.testing.v1.ItemService/UpdateItem"
-	operationDeleteItem = "/kit.testing.v1.ItemService/DeleteItem"
-)
+type operationTransport struct{ transport.Transporter }
 
-type operationTransport struct {
-	transport.Transporter
-	operation string
-}
+func (operationTransport) Operation() string { return pb.ItemService_CreateItem_FullMethodName }
 
-func (t operationTransport) Operation() string { return t.operation }
-func operationContext(ctx context.Context, operation string) context.Context {
-	return transport.NewServerContext(ctx, operationTransport{operation: operation})
+func request() Request { return Request{ID: NewRequestID(), Operation: "create", Fingerprint: "abc"} }
+
+type direct struct{}
+
+func (direct) execute(ctx context.Context, _ Request, fn callback) ([]byte, error) {
+	_, err := fn(ctx)
+	return nil, err
 }
 
-type requestStoreFake struct {
-	mu                  sync.Mutex
-	records             map[string]*Record
-	claims              int
-	claimErr, finishErr error
-}
-
-func copyRequest(r *Record) *Record {
-	c := *r
-	c.Response = append([]byte(nil), r.Response...)
-	return &c
-}
-func (s *requestStoreFake) Claim(ctx context.Context, r *Record) (*Record, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.claims++
-	if s.claimErr != nil {
-		return nil, false, s.claimErr
-	}
-	if s.records == nil {
-		s.records = map[string]*Record{}
-	}
-	if old := s.records[r.RequestID]; old != nil {
-		return copyRequest(old), false, nil
-	}
-	s.records[r.RequestID] = copyRequest(r)
-	return copyRequest(r), true, nil
-}
-func (s *requestStoreFake) Finish(ctx context.Context, r *Record) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if s.finishErr != nil {
-		return s.finishErr
-	}
-	old := s.records[r.RequestID]
-	if old == nil || old.Owner != r.Owner || old.State != "PROCESSING" {
-		return kerrors.New(503, "IDEMPOTENCY_UNAVAILABLE", "")
-	}
-	s.records[r.RequestID] = copyRequest(r)
-	return nil
-}
-func TestRedisIdempotencyMiddleware(t *testing.T) {
-	for _, failure := range []string{"none", "business", "finish", "claim", "panic", "cancel"} {
-		t.Run(failure, func(t *testing.T) {
-			store := &requestStoreFake{}
-			if failure == "claim" {
-				store.claimErr = errors.New("offline")
-			}
-			if failure == "finish" {
-				store.finishErr = errors.New("offline")
-			}
-			svc := newServer(store)
-			request := &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "once"}, RequestId: uuid.NewString()}
-			calls := 0
-			ctx, cancel := context.WithCancel(operationContext(context.Background(), operationCreateItem))
-			defer cancel()
-			handler := svc(func(ctx context.Context, req any) (any, error) {
-				calls++
-				if failure == "business" {
-					return nil, errors.New("business failed")
-				}
-				if failure == "panic" {
-					panic("failed")
-				}
-				if failure == "cancel" {
-					cancel()
-				}
-				return &v1.Item{Name: uuid.NewString(), Title: "once"}, nil
-			})
-			if failure == "panic" {
-				func() {
-					defer func() {
-						if recover() == nil {
-							t.Error("panic swallowed")
-						}
-					}()
-					_, _ = handler(ctx, request)
-				}()
-				if _, err := handler(operationContext(context.Background(), operationCreateItem), request); !errors.Is(err, kerrors.New(409, "REQUEST_UNKNOWN", "")) || calls != 1 {
-					t.Fatalf("panic retry: calls=%d err=%v", calls, err)
-				}
-				return
-			}
-			first, err := handler(ctx, request)
-			switch failure {
-			case "claim":
-				if !errors.Is(err, kerrors.New(503, "IDEMPOTENCY_UNAVAILABLE", "")) || calls != 0 {
-					t.Fatalf("fail open: calls=%d err=%v", calls, err)
-				}
-				return
-			case "business", "finish":
-				if !errors.Is(err, kerrors.New(409, "REQUEST_UNKNOWN", "")) {
-					t.Fatalf("outcome: %v", err)
-				}
-				want := kerrors.New(409, "REQUEST_UNKNOWN", "")
-				if failure == "finish" {
-					want = kerrors.New(409, "REQUEST_PROCESSING", "")
-				}
-				if _, err := handler(operationContext(context.Background(), operationCreateItem), request); !errors.Is(err, want) || calls != 1 {
-					t.Fatalf("unsafe retry: calls=%d err=%v", calls, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			second, err := handler(operationContext(context.Background(), operationCreateItem), request)
-			if err != nil || calls != 1 || !proto.Equal(first.(proto.Message), second.(proto.Message)) {
-				t.Fatalf("replay: %v calls=%d", err, calls)
-			}
-			conflict := proto.Clone(request).(*v1.CreateItemRequest)
-			conflict.Item.Title = "changed"
-			if _, err := handler(operationContext(context.Background(), operationCreateItem), conflict); !errors.Is(err, kerrors.New(400, "REQUEST_ID_CONFLICT", "")) {
-				t.Fatalf("payload conflict: %v", err)
-			}
-			if _, err := handler(operationContext(context.Background(), operationDeleteItem), &v1.DeleteItemRequest{Name: uuid.NewString(), RequestId: request.RequestId}); !errors.Is(err, kerrors.New(400, "REQUEST_ID_CONFLICT", "")) {
-				t.Fatalf("operation conflict: %v", err)
-			}
-		})
-	}
-}
-func TestRedisIdempotencyConcurrentAndValidation(t *testing.T) {
-	store := &requestStoreFake{}
-	svc := newServer(store)
-	entered, release := make(chan struct{}), make(chan struct{})
-	handler := svc(func(ctx context.Context, req any) (any, error) {
-		close(entered)
-		<-release
-		return &v1.Item{Title: "one"}, nil
-	})
-	request := &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "one"}, RequestId: uuid.NewString()}
-	done := make(chan error, 1)
-	go func() {
-		_, err := handler(operationContext(context.Background(), operationCreateItem), request)
-		done <- err
-	}()
-	<-entered
-	if _, err := handler(operationContext(context.Background(), operationCreateItem), request); !errors.Is(err, kerrors.New(409, "REQUEST_PROCESSING", "")) {
-		t.Errorf("concurrent claim: %v", err)
-	}
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	claims := store.claims
-	if _, err := handler(operationContext(context.Background(), operationCreateItem), &v1.CreateItemRequest{Parent: "projects/default", RequestId: "invalid"}); err == nil || store.claims != claims {
-		t.Fatal("validation consumed request ID")
-	}
-	// A transport middleware plus the service dispatch must only claim once.
-	calls := 0
-	nested := svc(svc(func(ctx context.Context, req any) (any, error) { calls++; return &v1.Item{}, nil }))
-	request.RequestId = uuid.NewString()
-	if _, err := nested(operationContext(context.Background(), operationCreateItem), request); err != nil || calls != 1 || store.claims != claims+1 {
-		t.Fatalf("double claim: %v", err)
-	}
-	// No ID works without Redis and never requires a stored response.
-	svc = newServer(nil)
-	request.RequestId = ""
-	if _, err := svc(func(context.Context, any) (any, error) { return &v1.Item{}, nil })(operationContext(context.Background(), operationCreateItem), request); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestIdempotencyMarkerDoesNotBypassAnotherCommand(t *testing.T) {
-	store := &requestStoreFake{}
-	svc := newServer(store)
-	child := &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "child"}, RequestId: uuid.NewString()}
-	parent := &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "parent"}, RequestId: uuid.NewString()}
-	handler := svc(func(ctx context.Context, req any) (any, error) {
-		return svc(func(context.Context, any) (any, error) { return &v1.Item{Title: "child"}, nil })(ctx, child)
-	})
-	if _, err := handler(operationContext(context.Background(), operationCreateItem), parent); err != nil || store.claims != 2 {
-		t.Fatalf("another command bypassed: claims=%d err=%v", store.claims, err)
-	}
-}
-
-func TestIdempotencyPackageDefaults(t *testing.T) {
-	store := &requestStoreFake{}
-	request := &v1.CreateItemRequest{Parent: "projects/default", RequestId: uuid.NewString(), Item: &v1.Item{Title: "once"}}
-	calls := 0
-	handler := newServer(store, WithFinalizeTimeout(time.Second))(func(ctx context.Context, req any) (any, error) {
-		identity := RequestFromContext(ctx)
-		if identity.ID != request.RequestId || identity.Operation != operationCreateItem || identity.Fingerprint == "" {
-			t.Fatalf("incorrect Redis identity: %+v", identity)
-		}
-		if requestContextFrom(ctx).transactional {
-			t.Fatal("Redis request also enabled SQL replay")
-		}
+func TestServer(t *testing.T) {
+	ctx := transport.NewServerContext(t.Context(), operationTransport{})
+	req := &pb.CreateItemRequest{Parent: "first"}
+	id := NewRequestID()
+	var calls int
+	handler := Server()(func(ctx context.Context, _ any) (any, error) {
 		calls++
-		return &v1.Item{Name: uuid.NewString(), Title: "once"}, nil
+		r := RequestFromContext(ctx)
+		if r.ID != id || r.Operation != pb.ItemService_CreateItem_FullMethodName {
+			t.Fatal(r)
+		}
+		original := proto.Clone(req).(*pb.CreateItemRequest)
+		original.RequestId = id
+		fp, _ := Fingerprint(original)
+		if fp != r.Fingerprint {
+			t.Fatal("UUID case changed fingerprint")
+		}
+		original.Parent = "second"
+		if changed, _ := Fingerprint(original); changed == fp {
+			t.Fatal("missing payload in fingerprint")
+		}
+		_, err := Server()(func(nested context.Context, _ any) (any, error) {
+			if RequestFromContext(nested) != (Request{}) {
+				t.Fatal("identity leaked")
+			}
+			return nil, nil
+		})(ctx, &pb.GetItemRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "ok", nil
 	})
-	first, err := handler(operationContext(context.Background(), operationCreateItem), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := handler(operationContext(context.Background(), operationCreateItem), proto.Clone(request))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 || !proto.Equal(first.(proto.Message), second.(proto.Message)) {
-		t.Fatal("default middleware did not replay the response")
-	}
-	if store.records[request.RequestId].Operation != operationCreateItem {
-		t.Fatal("default middleware did not resolve the RPC operation")
-	}
-	defer func() {
-		if recover() == nil {
-			t.Error("accepted invalid finalization timeout")
-		}
-	}()
-	newServer(store, WithFinalizeTimeout(0))
-}
-
-// Transport identity is mandatory; unsupported mappings must never execute writes.
-func TestIdempotencyTransportAndRequestImmutability(t *testing.T) {
-	store := &requestStoreFake{}
-	calls := 0
-	handler := newServer(store)(func(context.Context, any) (any, error) {
-		calls++
-		return &v1.Item{}, nil
-	})
-	req := &v1.UpdateItemRequest{RequestId: uuid.NewString(), Item: &v1.Item{Name: uuid.NewString()}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"title", "completed", "title"}}}
-	for _, ctx := range []context.Context{context.Background(), operationContext(context.Background(), operationCreateItem)} {
-		if _, err := handler(ctx, req); err == nil {
-			t.Fatal("missing/mismatched operation accepted")
+	for _, bad := range []string{"", uuid.NewString(), uuid.Nil.String(), "invalid", strings.ReplaceAll(id, "-", ""), "urn:uuid:" + id, id[:19] + "0" + id[20:]} {
+		req.RequestId = bad
+		if _, err := handler(ctx, req); !errors.Is(err, ErrInvalidRequestID) {
+			t.Fatalf("%q: %v", bad, err)
 		}
 	}
-	if calls != 0 || store.claims != 0 {
-		t.Fatal("invalid transport executed a write")
-	}
-	before := proto.Clone(req)
-	ctx := operationContext(context.Background(), operationUpdateItem)
-	if _, err := handler(ctx, req); err != nil {
+	req.RequestId = strings.ToUpper(id)
+	if _, err := handler(t.Context(), req); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
-	if !proto.Equal(req, before) {
-		t.Fatal("middleware modified the business request")
-	}
-	req.UpdateMask.Paths = []string{"*"}
-	if _, err := handler(ctx, req); err == nil {
-		t.Fatal("wildcard treated as an explicit field list")
-	}
-	if calls != 1 {
-		t.Fatal("conflicting request executed")
+	original := proto.Clone(req)
+	if reply, err := handler(ctx, req); reply != "ok" || err != nil || calls != 1 || !proto.Equal(original, req) {
+		t.Fatal(reply, err, calls)
 	}
 }
 
-func TestIdempotencyRequestIDDetection(t *testing.T) {
-	for _, req := range []any{&v1.CreateItemRequest{}, &v1.GetItemRequest{}} {
-		store := &requestStoreFake{claimErr: errors.New("must not access Redis")}
-		handler := newServer(store)(func(_ context.Context, got any) (any, error) {
-			return got, nil
-		})
-		got, err := handler(context.Background(), req)
-		if err != nil || got != req || store.claims != 0 {
-			t.Fatalf("pass-through %T: got=%v claims=%d err=%v", req, got, store.claims, err)
-		}
-	}
-	store := &requestStoreFake{}
-	handler := newServer(store)(func(context.Context, any) (any, error) {
-		t.Fatal("invalid ID executed")
-		return nil, nil
-	})
-	for _, id := range []string{uuid.Nil.String(), "00000000-0000-7000-8000-000000000001", "invalid", "f47ac10b58cc4372a5670e02b2c3d479", "urn:uuid:f47ac10b-58cc-4372-a567-0e02b2c3d479"} {
-		if _, err := handler(operationContext(context.Background(), operationCreateItem), &v1.CreateItemRequest{Parent: "projects/default", RequestId: id}); err == nil {
-			t.Fatalf("accepted %q", id)
-		}
-	}
-	if store.claims != 0 {
-		t.Fatal("invalid ID claimed")
+func TestFingerprintPreservesMaskOrder(t *testing.T) {
+	m := &pb.UpdateItemRequest{RequestId: NewRequestID(), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"title", "content"}}}
+	a, _ := Fingerprint(m)
+	m.UpdateMask.Paths = []string{"content", "title"}
+	if b, _ := Fingerprint(m); a == b {
+		t.Fatal("mask reordered")
 	}
 }
 
-func TestIdempotencyFingerprintKeepsMaskOrder(t *testing.T) {
-	req := &v1.UpdateItemRequest{RequestId: uuid.NewString(), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"title", "completed"}}}
-	first, err := Fingerprint(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.UpdateMask.Paths = []string{"completed", "title"}
-	second, err := Fingerprint(req)
-	if err != nil || first == second {
-		t.Fatal("fingerprint normalized field order")
-	}
-}
-
-func TestRedisReplay(t *testing.T) {
-	store := &requestStoreFake{}
-	svc := newServer(store)
-	calls := 0
-	handler := svc(func(context.Context, any) (any, error) { calls++; return &v1.Item{Title: "saved"}, nil })
-	req := &v1.UpdateItemRequest{Item: &v1.Item{Name: uuid.NewString(), Title: "saved"}, RequestId: uuid.NewString()}
-	for _, paths := range [][]string{{"title", "content", "completed", "title"}, {"title", "content", "completed", "title"}} {
-		req.UpdateMask = &fieldmaskpb.FieldMask{Paths: paths}
-		if _, err := handler(operationContext(context.Background(), operationUpdateItem), req); err != nil {
+func TestExecutionBoundary(t *testing.T) {
+	fn := func(context.Context) (int, error) { return 42, nil }
+	for _, tc := range []struct {
+		ctx  context.Context
+		want error
+	}{
+		{t.Context(), ErrMissingRequest},
+		{WithRequest(t.Context(), Request{ID: uuid.NewString()}), ErrInvalidRequestID},
+		{WithRequest(t.Context(), Request{ID: NewRequestID()}), ErrMissingRequest},
+	} {
+		if _, replay, err := Do(tc.ctx, direct{}, fn); replay || !errors.Is(err, tc.want) {
 			t.Fatal(err)
 		}
 	}
-	if calls != 1 {
-		t.Fatalf("identical requests executed %d times", calls)
+	ctx := WithRequest(t.Context(), request())
+	var calls atomic.Int32
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			_, _, err := Do(ctx, direct{}, func(ctx context.Context) (int, error) {
+				calls.Add(1)
+				if _, _, err := Do(WithRequest(ctx, request()), direct{}, fn); !errors.Is(err, ErrAlreadyExecuted) {
+					t.Error(err)
+				}
+				return 42, nil
+			})
+			if err != nil && !errors.Is(err, ErrAlreadyExecuted) {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatal(calls.Load())
 	}
 }
 
-// State-machine tests replace storage without adding an alternate production API.
-func newServer(store Store, opts ...Option) middleware.Middleware {
-	return Server(nil, append(opts, WithStore(store))...)
-}
-
-func TestServerRedisClientAndPrefix(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("set TEST_REDIS_ADDR for a disposable Redis instance")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	defer client.Close()
-	prefix := "idem-direct-test:" + uuid.NewString() + ":"
-	req := &v1.CreateItemRequest{Parent: "projects/default", RequestId: uuid.NewString(), Item: &v1.Item{Title: "once"}}
-	ctx := operationContext(context.Background(), operationCreateItem)
-	defer client.Del(ctx, prefix+req.RequestId)
-	calls, optionCalls := 0, 0
-	mw := Server(client, WithPrefix(prefix), func(*options) { optionCalls++ })
-	handler := mw(func(context.Context, any) (any, error) {
-		calls++
-		return &v1.Item{Name: uuid.NewString(), Title: "once"}, nil
-	})
-	first, err := handler(ctx, req)
+func roundTrip[T any](t *testing.T, want T) {
+	t.Helper()
+	data, err := encode(want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := handler(ctx, proto.Clone(req))
-	if err != nil || calls != 1 || !proto.Equal(first.(proto.Message), second.(proto.Message)) {
-		t.Fatalf("public Server replay: calls=%d err=%v", calls, err)
+	got, err := decode[T](data)
+	if err != nil {
+		t.Fatal(err, string(data))
 	}
-	if optionCalls != 1 {
-		t.Fatalf("option applied %d times", optionCalls)
-	}
-	if client.Exists(ctx, prefix+req.RequestId).Val() != 1 {
-		t.Fatal("Server ignored custom prefix")
-	}
-	if err := client.Ping(ctx).Err(); err != nil {
-		t.Fatal("middleware closed caller-owned Redis client", err)
-	}
-}
-
-func TestRequestIDUUIDFormats(t *testing.T) {
-	for _, id := range []string{"F47AC10B-58CC-4372-A567-0E02B2C3D479"} {
-		store := &requestStoreFake{}
-		handler := newServer(store)(func(context.Context, any) (any, error) { return &v1.Item{}, nil })
-		if _, err := handler(operationContext(context.Background(), operationCreateItem), &v1.CreateItemRequest{Parent: "projects/default", RequestId: id}); err != nil {
-			t.Fatalf("valid UUID %s: %v", id, err)
+	if msg, ok := any(want).(proto.Message); ok {
+		if !proto.Equal(msg, any(got).(proto.Message)) {
+			t.Fatal(got)
 		}
+	} else if !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+}
+func TestCodec(t *testing.T) {
+	roundTrip(t, &pb.Item{Title: "test"})
+	roundTrip(t, &emptypb.Empty{})
+	roundTrip(t, struct{}{})
+	roundTrip(t, map[string][]int{"values": {1, 2}})
+	roundTrip(t, 123)
+	data, _ := encode(&pb.Item{})
+	if _, err := decode[*emptypb.Empty](data); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if _, err := decode[int]([]byte("invalid")); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if _, err := encode((*pb.Item)(nil)); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
 	}
 }
 
-func TestRequestIDCaseReplay(t *testing.T) {
-	store := &requestStoreFake{}
-	calls := 0
-	handler := newServer(store)(func(context.Context, any) (any, error) { calls++; return &v1.Item{Title: "once"}, nil })
-	req := &v1.CreateItemRequest{Parent: "projects/default", RequestId: "F47AC10B-58CC-4372-A567-0E02B2C3D479"}
-	ctx := operationContext(context.Background(), operationCreateItem)
-	if _, err := handler(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if req.RequestId != "F47AC10B-58CC-4372-A567-0E02B2C3D479" {
-		t.Fatal("request mutated")
-	}
-	req.RequestId = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
-	if _, err := handler(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatalf("executed %d times", calls)
+func TestInvalidConfiguration(t *testing.T) {
+	for _, fn := range []func(){func() { Redis(nil) }, func() { SQL(nil) }, func() { configure(false, []Option{WithPrefix("")}) }, func() { configure(true, []Option{WithRetention(0)}) }} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("expected panic")
+				}
+			}()
+			fn()
+		}()
 	}
 }
 
-func TestTransactionalRequestContext(t *testing.T) {
-	op := operationCreateItem
-	policy := Server(nil)
-	req := &v1.CreateItemRequest{Parent: "projects/alpha", Item: &v1.Item{Title: "task"}, RequestId: uuid.NewString()}
-	original := proto.Clone(req)
-	var first Request
-	var savedContext context.Context
-	handler := policy(func(ctx context.Context, _ any) (any, error) {
-		first = RequestFromContext(ctx)
-		savedContext = ctx
-		return &v1.Item{}, nil
-	})
-	if _, err := handler(operationContext(context.Background(), op), req); err != nil {
-		t.Fatal(err)
-	}
-	expected, err := Fingerprint(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.ID != req.RequestId || first.Operation != op || first.Fingerprint != expected || !proto.Equal(original, req) {
-		t.Fatalf("incorrect identity: %+v", first)
-	}
-	changed := proto.Clone(req).(*v1.CreateItemRequest)
-	changed.Parent = "projects/beta"
-	_, err = policy(func(ctx context.Context, _ any) (any, error) {
-		if RequestFromContext(ctx).Fingerprint == first.Fingerprint {
-			t.Fatal("resource scope missing from fingerprint")
-		}
-		return nil, nil
-	})(savedContext, changed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = policy(func(ctx context.Context, _ any) (any, error) {
+// A protobuf wrapper can expose the descriptor without the generated getter.
+type withoutGetter struct{ proto.Message }
+
+func TestServerGetter(t *testing.T) {
+	ctx := transport.NewServerContext(t.Context(), operationTransport{})
+	h := Server()(func(ctx context.Context, _ any) (any, error) {
 		if RequestFromContext(ctx) != (Request{}) {
-			t.Fatal("identity leaked into unkeyed call")
+			t.Fatal("unexpected identity")
 		}
 		return nil, nil
-	})(savedContext, &v1.CreateItemRequest{})
-	if err != nil {
+	})
+	if _, err := h(ctx, withoutGetter{&pb.CreateItemRequest{}}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = policy(func(ctx context.Context, _ any) (any, error) {
-		if RequestFromContext(ctx) != first || !requestContextFrom(ctx).transactional {
-			t.Fatal("nested middleware lost request identity")
+}
+
+func TestServerClonedRequest(t *testing.T) {
+	ctx := transport.NewServerContext(t.Context(), operationTransport{})
+	req := &pb.CreateItemRequest{RequestId: NewRequestID()}
+	fn := func(context.Context) (int, error) { return 1, nil }
+	h := Server()(func(ctx context.Context, _ any) (any, error) {
+		if _, _, err := Do(ctx, direct{}, fn); err != nil {
+			t.Fatal(err)
 		}
-		return nil, nil
-	})(savedContext, req)
-	if err != nil {
-		t.Fatal(err)
+		return Server()(func(ctx context.Context, _ any) (any, error) {
+			_, _, err := Do(ctx, direct{}, fn)
+			return nil, err
+		})(ctx, proto.Clone(req))
+	})
+	if _, err := h(ctx, req); !errors.Is(err, ErrAlreadyExecuted) {
+		t.Fatalf("duplicate execution: %v", err)
 	}
 }

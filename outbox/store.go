@@ -29,19 +29,7 @@ func Migrate(ctx context.Context, tx transaction.Database) error {
 	if tx == nil {
 		return ErrInvalidConfig
 	}
-	if err := tx.Dialect().Validate(); err != nil {
-		return err
-	}
-	db, err := tx.SQLDB()
-	if err != nil {
-		return err
-	}
-	schema := mysql.SchemaSQL
-	if tx.Dialect() == transaction.PostgreSQL {
-		schema = postgres.SchemaSQL
-	}
-	_, err = db.ExecContext(ctx, schema)
-	return err
+	return sqlstore.Migrate(ctx, tx, mysql.SchemaSQL, postgres.SchemaSQL)
 }
 
 // NewStore binds every database operation to one route.
@@ -49,21 +37,23 @@ func NewStore(tx transaction.Database, route Route) (Store, error) {
 	if tx == nil || !route.valid() {
 		return nil, ErrInvalidConfig
 	}
-	if err := tx.Dialect().Validate(); err != nil {
+	d := tx.Dialect()
+	if err := d.Validate(); err != nil {
 		return nil, err
 	}
 	db, err := tx.SQLDB()
 	if err != nil {
 		return nil, err
 	}
-	s := &sqlStore{db: db, manager: tx, route: route}
-	if tx.Dialect() == transaction.PostgreSQL {
-		s.now, s.delay, s.wake, s.purge = postgres.Now, postgres.AddDelay, postgres.Wake, postgres.Purge
+	s := &sqlStore{db: db, manager: tx, route: route, now: sqlstore.Now(d), delay: sqlstore.AddMicros(d)}
+	if d == transaction.PostgreSQL {
+		s.wake, s.purge = postgres.Wake, postgres.Purge
 	} else {
-		s.now, s.delay, s.wake, s.purge = mysql.Now, mysql.AddDelay, mysql.Wake, mysql.Purge
+		s.wake, s.purge = mysql.Wake, mysql.Purge
 	}
 	return s, nil
 }
+
 func (s *sqlStore) bind(query string) string { return sqlstore.Bind(s.manager.Dialect(), query) }
 
 func (s *sqlStore) Append(ctx context.Context, msgs []Message, notify func()) error {
@@ -184,18 +174,9 @@ func (s *sqlStore) Complete(ctx context.Context, r CompleteRequest) error {
  WHERE transport=? AND destination=? AND id=? AND status=1 AND lock_token=? AND locked_until>` + s.now)
 	code, msg := []rune(r.ErrorCode), []rune(strings.ReplaceAll(r.ErrorMessage, "\x00", ""))
 	res, err := s.db.ExecContext(ctx, query, status, r.FailureDelta, r.RetryAfter.Microseconds(), string(code[:min(len(code), 64)]), string(msg[:min(len(msg), 16000)]), s.route.Transport, s.route.Destination, r.RecordID, r.LockToken)
-	return oneRow(res, err, ErrLeaseLost)
+	return sqlstore.OneRow(res, err, ErrLeaseLost)
 }
-func oneRow(res sql.Result, err, missing error) error {
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n != 1 {
-		return missing
-	}
-	return err
-}
+
 func (s *sqlStore) Purge(ctx context.Context, retention time.Duration, limit int) (int64, error) {
 	if retention <= 0 || limit <= 0 {
 		return 0, ErrInvalidConfig
@@ -211,5 +192,5 @@ func (s *sqlStore) Requeue(ctx context.Context, id string) error {
  locked_by=NULL,lock_token=NULL,locked_until=NULL,last_error_code=NULL,last_error=NULL
  WHERE transport=? AND destination=? AND message_id=? AND status=3`)
 	res, err := s.db.ExecContext(ctx, query, s.route.Transport, s.route.Destination, id)
-	return oneRow(res, err, ErrNotFound)
+	return sqlstore.OneRow(res, err, ErrNotFound)
 }

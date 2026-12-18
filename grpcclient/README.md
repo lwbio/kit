@@ -100,7 +100,8 @@ return tx.ExecTx(ctx, func(ctx context.Context) error {
 The call above returns a task ID and an append error. Only the outer commit
 makes the task durable. The relay discards the RPC response.
 
-Append copies the request, fills a missing UUIDv4 and runs Protovalidate.
+Append copies the request, fills a missing request_id with a UUIDv7 and runs Protovalidate.
+Explicit IDs must be hyphenated UUIDv7 values. Drain old UUIDv4 tasks before upgrading receivers.
 Each call needs its own ID, unique across the table. Retries reuse the same
 ID. Multiple calls in one transaction can share an OpenTelemetry trace.
 The default body limit is 1 MiB. Adjust it with `outbox.WithMaxBodyBytes`

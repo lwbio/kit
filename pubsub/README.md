@@ -159,11 +159,29 @@ Reuse the returned message ID with `WithMessageID` when retrying. Confirmation
 does not mean handlers have completed, nor prove every expected group is bound.
 The application owns reliability between its database transaction and publication.
 
-Successful handler return acknowledges the delivery. Failures retry after 1s,
-10s, and 60s by default. `WithRetries` overrides that schedule (no arguments
-means no retries). Permanent errors, invalid payloads, and unknown events go to
-the group's `.dead` queue. Transfers are confirmed before acknowledging the
-original. Retry queues use quorum at-least-once dead lettering back to that group.
+**Migration** — Ordinary handler and middleware errors now go directly to
+dead letters, including when idempotency is disabled. Review existing error
+returns and wrap only failures that are safe to repeat in
+`pubsub.Retryable(err)`. Replace any consumer use of `idem.Retryable` with
+`pubsub.Retryable`.
+
+| Handler or middleware result | Subscriber action |
+| --- | --- |
+| `nil` | ACK the delivery |
+| `pubsub.Retryable(err)` | Schedule a retry, or dead-letter with `RETRIES_EXHAUSTED` if exhausted |
+| `pubsub.Permanent(code, message)` | Dead-letter with the supplied code |
+| Other error | Dead-letter with `HANDLER_ERROR` |
+| Panic | Recover and dead-letter with `HANDLER_PANIC` |
+
+`Retryable(nil)` returns nil. A single wrapping chain preserves the marker.
+A permanent failure takes precedence. For joined errors, mark the entire
+error retryable only if every branch is safe to repeat.
+
+The default retry delays are 1s, 10s and 60s. `WithRetries` overrides that
+schedule (no arguments disables retries). The subscriber waits for broker
+confirmation of the retry or dead-letter transfer before acknowledging the
+original. A failed transfer leaves the delivery unacknowledged for redelivery.
+Retry queues use quorum at-least-once dead lettering back to that group.
 Messages can repeat and ordering is not guaranteed. Business handlers should
 implement idempotency using the group and message ID or a business identifier.
 
@@ -179,6 +197,43 @@ both limits. `Subscriber.Stop` drains handlers until its context deadline or
 `WithShutdownTimeout` (default 15s), then closes consumer channels
 to release unacknowledged deliveries. Offline queues retain messages. New subscriptions do
 not receive historical events.
+
+## Optional consumer idempotency
+
+Install [idem](../idem/README.md) once, either on a single subscription as
+shown below or on the subscriber with `WithSubscriberMiddleware(pubsub.Idempotency(executor))`.
+Place it before middleware that performs writes. The default is disabled.
+
+```go
+// Run idem.Migrate(ctx, tx) during deployment.
+executor := idem.SQL(tx, idem.WithRetention(30*24*time.Hour))
+if err := subscriber.Subscribe(audit.HandleCreated, created,
+    pubsub.WithSubscription("audit"),
+    pubsub.WithMiddleware(pubsub.Idempotency(executor))); err != nil {
+    return err
+}
+```
+
+The key combines the subscription queue (namespace, event and subscription ID)
+with the exact message ID. Keep IDs stable across retries. Within retention,
+a successful duplicate skips the inner handler and returns success for ACK.
+Reusing the key with different content type or body bytes sends the delivery
+to the dead-letter queue with `MESSAGE_ID_CONFLICT`. Headers and retry metadata
+are ignored. Preserve the serialized bytes when republishing. Choose retention
+to cover delayed deliveries and manual replay.
+
+SQL commits the success record with business writes made through the same
+manager and handler context. Handler errors roll back both. Avoid nested
+`idem.Do` calls. Use an outbox for external effects.
+
+With `idem.Redis(client)`, `pubsub.Retryable(err)` authorizes releasing the
+claim. Use it only when no side effects occurred. Ordinary errors, permanent
+failures and panics leave the outcome unknown. Reconcile uncertain claims
+before replay. An unconfirmed release also goes to dead letters.
+
+The middleware retries `idem.ErrProcessing` and `idem.ErrUnavailable` from
+the executor using the same retry budget as explicit handler retries.
+`idem.ErrUnknown` and conflicts go directly to dead letters.
 
 ## Transactional publication
 
@@ -201,16 +256,18 @@ publisher, err := pubsub.NewPublisher(r,
 )
 if err != nil { return err }
 
-return tx.ExecTx(ctx, func(ctx context.Context) error {
-    if err := tx.DB(ctx).Create(todo).Error; err != nil { return err }
+// ctx carries a UUIDv7 request identity from idem.Server() or idem.WithRequest.
+_, _, err = idem.Do(ctx, idem.SQL(tx), func(ctx context.Context) (struct{}, error) {
+    if err := tx.DB(ctx).Create(todo).Error; err != nil { return struct{}{}, err }
     _, err := publisher.Append(ctx, created, event,
         pubsub.WithRoutingKey("tenant.example"), pubsub.WithErrorOnUnroutable())
-    return err
+    return struct{}{}, err
 })
+return err
 ```
 
 The [Kratos example](../outbox/examples/kratosoutbox/README.md) embeds
-`*gormtx.Manager` in Data and uses `idem.ExecTransaction` at the outermost
+`*gormtx.Manager` in Data and uses `idem.Do` at the outermost
 level. A replay skips both the business write and the appended event.
 
 Register the publisher with `kratos.Server(api, publisher)`. Publish sends

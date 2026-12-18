@@ -11,8 +11,8 @@ import (
 	"buf.build/go/protovalidate"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/transport"
-	"github.com/google/uuid"
 	"github.com/lwbio/kit/grpcclient/grpcclientpb"
+	"github.com/lwbio/kit/internal/requestid"
 	"github.com/lwbio/kit/outbox"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -158,13 +158,13 @@ func prepareRequest(method string, req proto.Message) (proto.Message, string, er
 	msg := cloned.ProtoReflect()
 	id := msg.Get(field).String()
 	if id == "" {
-		id = uuid.NewString()
+		id = requestid.New()
 	} else {
-		parsed, err := uuid.Parse(id)
-		if err != nil || len(id) != 36 || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122 {
-			return nil, "", errors.New("grpcclient: request_id must be a hyphenated UUIDv4")
+		normalized, ok := requestid.Normalize(id)
+		if !ok {
+			return nil, "", errors.New("grpcclient: request_id must be a hyphenated UUIDv7")
 		}
-		id = parsed.String()
+		id = normalized
 	}
 	msg.Set(field, protoreflect.ValueOfString(id))
 	if err := protovalidate.Validate(cloned); err != nil {

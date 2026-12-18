@@ -15,14 +15,14 @@ services. Import packages under `github.com/lwbio/kit`.
 | [outbox](outbox/README.md) | Durable delivery, retries and custom transports |
 | [project](project/README.md) | Application identity for service registration and telemetry |
 | [pubsub](pubsub/README.md) | RabbitMQ publishing and subscriptions |
-| [scheduler](scheduler/README.md) | Distributed scheduled jobs |
+| [worker](worker/README.md) | Background tasks with optional Redis coordination |
 | [transaction](transaction/README.md) | SQL, GORM and Ent transaction adapters |
 | [validate](validate/README.md) | Protobuf request validation |
 
 ## Examples
 
-Run `make examples-local` for eight Go-only demonstrations. Run `make examples`
-for all fourteen module examples, including six that use [Docker Compose](compose.examples.yaml).
+Run `make examples-local` for ten Go-only demonstrations. Run `make examples`
+for all seventeen module examples, including seven that use [Docker Compose](compose.examples.yaml).
 The latter starts dedicated MySQL, Redis and RabbitMQ containers on loopback
 ports 18306, 18379 and 18672. Run `make examples-down` to remove these containers
 and their disposable data volumes afterward. Each package guide includes an individual command.

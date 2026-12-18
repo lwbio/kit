@@ -129,12 +129,16 @@ func TestBrokerDeliveryRecoveryAndDrain(t *testing.T) {
 		switch event.Id {
 		case "retry":
 			if count == 1 {
-				return errors.New("transient failure")
+				return Retryable(errors.New("transient failure"))
 			}
 		case "permanent":
 			return Permanent("INVALID", "invalid event")
+		case "plain":
+			return errors.New("private business error")
+		case "panic":
+			panic("private panic")
 		case "exhaust":
-			return errors.New("always failing")
+			return Retryable(errors.New("always failing"))
 		case "drain":
 			close(started)
 			select {
@@ -218,7 +222,12 @@ func TestBrokerDeliveryRecoveryAndDrain(t *testing.T) {
 	if m.Attempt != 1 || m.Headers["tenant"] != "example" {
 		t.Fatalf("retry metadata lost: %+v", m)
 	}
-	for id, reason := range map[string]string{"permanent": "permanent_error", "exhaust": "retries_exhausted"} {
+	for id, want := range map[string]struct{ reason, code string }{
+		"permanent": {"permanent_error", "INVALID"},
+		"exhaust":   {"retries_exhausted", "RETRIES_EXHAUSTED"},
+		"plain":     {"handler_error", "HANDLER_ERROR"},
+		"panic":     {"handler_panic", "HANDLER_PANIC"},
+	} {
 		publish(id)
 		var dead amqp.Delivery
 		eventually(t, ctx, func() bool {
@@ -231,7 +240,7 @@ func TestBrokerDeliveryRecoveryAndDrain(t *testing.T) {
 			}
 			return ok
 		})
-		if dead.MessageId != id || dead.Headers[protocol.DeadReasonHeader] != reason {
+		if dead.MessageId != id || dead.Headers[protocol.DeadReasonHeader] != want.reason || dead.Headers[protocol.DeadCodeHeader] != want.code {
 			t.Fatalf("wrong dead letter: %+v", dead)
 		}
 	}
@@ -323,7 +332,7 @@ func TestBrokerDeliveryRecoveryAndDrain(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if attempts["permanent"] != 1 || attempts["exhaust"] != 2 || attempts["retry"] != 2 || attempts["malformed"] != 0 {
+	if attempts["plain"] != 1 || attempts["panic"] != 1 || attempts["permanent"] != 1 || attempts["exhaust"] != 2 || attempts["retry"] != 2 || attempts["malformed"] != 0 {
 		t.Fatalf("attempt counts: %v", attempts)
 	}
 }
@@ -463,7 +472,7 @@ func TestBrokerConsumerGroupsAndStartupOrder(t *testing.T) {
 			count := attempts[m.ID]
 			mu.Unlock()
 			if m.ID == "retry" && count == 1 {
-				return errors.New("retry once")
+				return Retryable(errors.New("retry once"))
 			}
 			if m.ID == "dead" && m.Headers[protocol.DeadReasonHeader] == nil && count == 1 {
 				return Permanent("TEST", "dead")
@@ -1202,10 +1211,14 @@ func TestBrokerTransactionalPublishing(t *testing.T) {
 	if !errors.Is(err, transaction.ErrRollbackOnly) {
 		t.Fatal(err)
 	}
-	req := idem.Request{ID: uuid.NewString(), Operation: "Create", Fingerprint: name}
-	check(idem.ExecTransaction(ctx, tx, write, idem.WithIdempotency(req, nil)))
-	if err := idem.ExecTransaction(ctx, tx, write, idem.WithIdempotency(req, nil)); !errors.Is(err, idem.ErrIdempotencyReplayed) {
-		t.Fatal(err)
+	req := idem.Request{ID: idem.NewRequestID(), Operation: "Create", Fingerprint: name}
+	executor := idem.SQL(tx)
+	for _, want := range []bool{false, true} {
+		_, replayed, err := idem.Do(idem.WithRequest(ctx, req), executor, func(ctx context.Context) (struct{}, error) { return struct{}{}, write(ctx) })
+		check(err)
+		if replayed != want {
+			t.Fatalf("replayed=%v, want %v", replayed, want)
+		}
 	}
 	check(tx.ExecTx(ctx, func(ctx context.Context) error {
 		_, err := other.Append(ctx, event, payload, WithMessageID(name+"_other"))

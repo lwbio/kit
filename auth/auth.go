@@ -29,19 +29,20 @@ type SessionResolver interface {
 }
 
 type config struct {
-	Session         *session.Manager
-	resolver        SessionResolver
-	web             func(context.Context, IdentityMapper) (*session.Manager, error)
-	mapper          IdentityMapper
-	actorMapper     ActorMapper
-	userVerifier    TokenVerifier
-	serviceVerifier ServiceTokenVerifier
-	extra           []string
-	cacheTTL        time.Duration
-	User            *JWTConfig
-	Service         *ServiceConfig
-	Policy          policyConfig
-	Outbound        ServiceTokenSource
+	authenticationOnly bool
+	Session            *session.Manager
+	resolver           SessionResolver
+	web                func(context.Context, IdentityMapper) (*session.Manager, error)
+	mapper             IdentityMapper
+	actorMapper        ActorMapper
+	userVerifier       TokenVerifier
+	serviceVerifier    ServiceTokenVerifier
+	extra              []string
+	cacheTTL           time.Duration
+	User               *JWTConfig
+	Service            *ServiceConfig
+	Policy             policyConfig
+	Outbound           ServiceTokenSource
 }
 
 // Option configures authentication, authorization or outgoing credentials.
@@ -183,7 +184,17 @@ func WithOutbound(source ServiceTokenSource) Option {
 	}
 }
 
+// WithServiceAuthenticationOnly verifies inbound services without applying a method policy.
+// It cannot be combined with an authorization backend.
+func WithServiceAuthenticationOnly() Option {
+	return func(c *config) error { c.authenticationOnly = true; return nil }
+}
+
 type ServiceConfig struct {
+	// IDClaim selects an issuer-controlled application identifier instead of Principals.
+	IDClaim string
+	// CheckActive runs after local verification on each request or new stream.
+	CheckActive func(context.Context, string) error
 	JWTConfig
 	// Principals maps verified application subjects to logical service IDs.
 	Principals map[string]string
@@ -192,27 +203,28 @@ type ServiceConfig struct {
 }
 
 type Auth struct {
-	user            TokenVerifier
-	service         *Verifier
-	serviceVerifier ServiceTokenVerifier
-	session         *session.Manager
-	resolver        SessionResolver
-	ownSession      bool
-	mapper          IdentityMapper
-	actorMapper     ActorMapper
-	extra           []string
-	cacheTTL        time.Duration
-	cache           map[string]cachedPermissions
-	lookups         singleflight.Group
-	callers         ServiceConfig
-	operations      map[string]OperationPolicy
-	policy          policyStore
-	outbound        ServiceTokenSource
-	ctx             context.Context
-	cancel          context.CancelFunc
-	wg              sync.WaitGroup
-	mu              sync.RWMutex
-	lastErr         error
+	authenticationOnly bool
+	user               TokenVerifier
+	service            *Verifier
+	serviceVerifier    ServiceTokenVerifier
+	session            *session.Manager
+	resolver           SessionResolver
+	ownSession         bool
+	mapper             IdentityMapper
+	actorMapper        ActorMapper
+	extra              []string
+	cacheTTL           time.Duration
+	cache              map[string]cachedPermissions
+	lookups            singleflight.Group
+	callers            ServiceConfig
+	operations         map[string]OperationPolicy
+	policy             policyStore
+	outbound           ServiceTokenSource
+	ctx                context.Context
+	cancel             context.CancelFunc
+	wg                 sync.WaitGroup
+	mu                 sync.RWMutex
+	lastErr            error
 }
 
 // New validates declarations and loads the first policy before returning.
@@ -245,7 +257,8 @@ func New(ctx context.Context, opts ...Option) (*Auth, error) {
 		return nil, errors.New("auth: choose one inbound role per component")
 	}
 	a := &Auth{
-		session: cfg.Session, resolver: cfg.resolver,
+		authenticationOnly: cfg.authenticationOnly,
+		session:            cfg.Session, resolver: cfg.resolver,
 		user: cfg.userVerifier, serviceVerifier: cfg.serviceVerifier,
 		outbound: cfg.Outbound, mapper: cfg.mapper, actorMapper: cfg.actorMapper,
 		extra: cfg.extra, cacheTTL: cfg.cacheTTL, cache: make(map[string]cachedPermissions),
@@ -267,8 +280,11 @@ func New(ctx context.Context, opts ...Option) (*Auth, error) {
 		}
 	} else if cfg.Service != nil {
 		s := *cfg.Service
-		if len(s.Principals) == 0 || strings.TrimSpace(s.MachineClaim) == "" || strings.TrimSpace(s.MachineValue) == "" {
-			return nil, errors.New("auth: service principal mapping and machine token claim required")
+		usingClaim := s.IDClaim != ""
+		usingMapping := len(s.Principals) > 0
+		if usingClaim == usingMapping || strings.TrimSpace(s.IDClaim) != s.IDClaim || s.IDClaim == s.MachineClaim ||
+			strings.TrimSpace(s.MachineClaim) == "" || strings.TrimSpace(s.MachineValue) == "" {
+			return nil, errors.New("auth: choose principals or ID claim and supply a distinct machine claim")
 		}
 		switch s.MachineClaim {
 		case "tokenType", "aud", "iss", "sub", "exp", "iat", "nbf":
@@ -290,7 +306,10 @@ func New(ctx context.Context, opts ...Option) (*Auth, error) {
 	}
 
 	p := cfg.Policy
-	needPolicy := internal || len(a.Permissions()) > 0
+	if cfg.authenticationOnly && (!internal || p.Source != nil || p.Enforce != nil) {
+		return nil, errors.New("auth: service authentication only requires inbound service credentials and no policy")
+	}
+	needPolicy := internal && !cfg.authenticationOnly || len(a.Permissions()) > 0
 	if p.Source != nil && p.Enforce != nil {
 		return nil, errors.New("auth: choose local policy or remote authorization")
 	}

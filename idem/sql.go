@@ -2,8 +2,7 @@ package idem
 
 import (
 	"context"
-	"encoding/json"
-	stderrors "errors"
+	"errors"
 	"reflect"
 	"time"
 
@@ -18,180 +17,126 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// ExecTransaction uses the SQL identity supplied by Server(nil) by default.
-// Use one outer transaction per command. Replay results are available after commit.
-func ExecTransaction(ctx context.Context, manager transaction.Manager, fn func(context.Context) error, opts ...TxOption) (err error) {
-	if manager == nil || transaction.InTx(ctx) {
-		return ErrUnavailable
-	}
-	callback := fn
-	fn = func(ctx context.Context) error {
-		err := callback(ctx)
-		if stderrors.Is(err, ErrIdempotencyReplayed) {
-			return ErrUnavailable
-		}
-		return err
-	}
-	options := TxOptions{Retention: requestRetention}
-	if rc := requestContextFrom(ctx); rc.transactional {
-		options.Request = rc.Request
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&options)
-		}
-	}
-	if options.Request == (Request{}) {
-		return manager.ExecTx(ctx, fn)
-	}
-	request := options.Request
-	defer observeSQLRequest(ctx, request, &err)
-	if options.Retention < time.Millisecond || request.ID == "" || request.Operation == "" || request.Fingerprint == "" {
-		return ErrInvalidArgument
-	}
-	var replayTarget any
-	if options.Result != nil {
-		value := reflect.ValueOf(options.Result)
-		if value.Kind() != reflect.Pointer || value.IsNil() {
-			return ErrInvalidArgument
-		}
-		replayTarget = reflect.New(value.Elem().Type()).Interface()
-	}
-	queries := statements(manager.Dialect())
-	var replay bool
-	err = manager.ExecTx(ctx, func(ctx context.Context) error {
-		records := requestRepo{manager, queries, manager.Dialect(), options.Retention.Microseconds()}
-		var err error
-		replay, err = records.Check(ctx, request, replayTarget)
-		if err != nil || replay {
-			return err
-		}
-		if err := fn(ctx); err != nil {
-			return err
-		}
-		return records.Save(ctx, request, options.Result)
-	})
-	if err != nil {
-		return err
-	}
-	if replay {
-		if options.Result != nil {
-			reflect.ValueOf(options.Result).Elem().Set(reflect.ValueOf(replayTarget).Elem())
-		}
-		return ErrIdempotencyReplayed
-	}
-	return nil
-}
-
-type queries struct{ schema, reserve, read, reset, clean string }
-
-func statements(d transaction.Dialect) queries {
-	if d == transaction.PostgreSQL {
-		return queries{postgres.Schema, postgres.Reserve, postgres.Read, postgres.Reset, postgres.Clean}
-	}
-	return queries{mysql.Schema, mysql.Reserve, mysql.Read, mysql.Reset, mysql.Clean}
-}
-
-type requestRepo struct {
-	tx              transaction.Executor
+type sqlExecutor struct {
+	manager         transaction.Manager
 	q               queries
-	dialect         transaction.Dialect
 	retentionMicros int64
 }
 
+// SQL binds an executor to the manager that owns the business transaction.
+func SQL(manager transaction.Manager, opts ...Option) Executor {
+	if manager == nil || (reflect.ValueOf(manager).Kind() == reflect.Pointer && reflect.ValueOf(manager).IsNil()) || manager.Dialect().Validate() != nil {
+		panic("idem: invalid SQL manager")
+	}
+	return &sqlExecutor{
+		manager:         manager,
+		q:               statements(manager.Dialect()),
+		retentionMicros: configure(false, opts).retention.Microseconds(),
+	}
+}
+
+func (s *sqlExecutor) execute(ctx context.Context, request Request, fn callback) ([]byte, error) {
+	var replay []byte
+	var started bool
+	err := s.manager.ExecTx(ctx, func(ctx context.Context) error {
+		started = true
+		data, err := s.check(ctx, request)
+		if err != nil {
+			return err
+		}
+		if data != nil {
+			replay = data
+			return nil
+		}
+		result, err := fn(ctx)
+		if err != nil {
+			return err
+		}
+		return s.save(ctx, request, result)
+	})
+	if errors.Is(err, transaction.ErrCommitFailed) || errors.Is(err, transaction.ErrRollbackFailed) {
+		log.ErrorContext(ctx, "idempotency transaction outcome unknown", "request_id", request.ID, "err", err)
+		return nil, ErrUnknown
+	}
+	if err != nil {
+		if !started {
+			return nil, sqlError(ctx, err)
+		}
+		return nil, err
+	}
+	return replay, nil
+}
+
+type queries struct{ reserve, read, reset, save string }
+
+func statements(d transaction.Dialect) queries {
+	now, expires := sqlstore.Now(d), sqlstore.AddMicros(d)
+	conflict := mysql.ReserveConflict
+	if d == transaction.PostgreSQL {
+		conflict = postgres.ReserveConflict
+	}
+	return queries{
+		reserve: sqlstore.Bind(d, `INSERT INTO idempotency_records(request_id,operation,fingerprint,expires_at)
+ VALUES(?,?,?,`+expires+") "+conflict),
+		read: sqlstore.Bind(d, `SELECT operation,fingerprint,result,expires_at<=`+now+`
+ FROM idempotency_records WHERE request_id=? FOR UPDATE`),
+		reset: sqlstore.Bind(d, `UPDATE idempotency_records SET operation=?,fingerprint=?,result=NULL,
+ created_at=`+now+",expires_at="+expires+" WHERE request_id=?"),
+		save: sqlstore.Bind(d, `UPDATE idempotency_records SET result=?,expires_at=`+expires+`
+ WHERE request_id=? AND result IS NULL`),
+	}
+}
+
+// Migrate creates the initial idempotency schema on the root pool.
 func Migrate(ctx context.Context, manager transaction.Database) error {
 	if manager == nil {
 		return ErrInvalidArgument
 	}
-	if err := manager.Dialect().Validate(); err != nil {
-		return err
-	}
-	db, err := manager.SQLDB()
-	if err != nil {
-		return err
-	}
-	_, err = db.ExecContext(ctx, statements(manager.Dialect()).schema)
-	return err
+	return sqlstore.Migrate(ctx, manager, mysql.SchemaSQL, postgres.SchemaSQL)
 }
 
-func (r *requestRepo) Check(ctx context.Context, request Request, result any) (bool, error) {
-	if _, err := r.tx.ExecContext(ctx, r.q.reserve, request.ID, request.Operation, request.Fingerprint, r.retentionMicros); err != nil {
-		return false, sqlError(ctx, err)
+func (s *sqlExecutor) check(ctx context.Context, request Request) ([]byte, error) {
+	if _, err := s.manager.ExecContext(ctx, s.q.reserve, request.ID, request.Operation, request.Fingerprint, s.retentionMicros); err != nil {
+		return nil, sqlError(ctx, err)
 	}
-	rows, err := r.tx.QueryContext(ctx, r.q.read, request.ID)
+	rows, err := s.manager.QueryContext(ctx, s.q.read, request.ID)
 	if err != nil {
-		return false, sqlError(ctx, err)
+		return nil, sqlError(ctx, err)
 	}
 	defer rows.Close()
 	if !rows.Next() {
-		return false, ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	var operation, fingerprint string
 	var data []byte
 	var expired bool
 	if err := rows.Scan(&operation, &fingerprint, &data, &expired); err != nil {
-		return false, sqlError(ctx, err)
+		return nil, sqlError(ctx, err)
 	}
 	if err := rows.Close(); err != nil {
-		return false, sqlError(ctx, err)
+		return nil, sqlError(ctx, err)
 	}
 	if expired {
-		_, err := r.tx.ExecContext(ctx, r.q.reset, request.Operation, request.Fingerprint, r.retentionMicros, request.ID)
-		return false, sqlError(ctx, err)
+		_, err := s.manager.ExecContext(ctx, s.q.reset, request.Operation, request.Fingerprint, s.retentionMicros, request.ID)
+		return nil, sqlError(ctx, err)
 	}
 	if operation != request.Operation || fingerprint != request.Fingerprint {
-		return false, ErrConflict
+		return nil, ErrConflict
 	}
-	if len(data) == 0 {
-		return false, nil
+	if data != nil && len(data) == 0 {
+		return nil, ErrUnavailable
 	}
-	var saved requestResult
-	if err := json.Unmarshal(data, &saved); err != nil {
-		return false, sqlError(ctx, err)
-	}
-	if saved.Version != 1 {
-		return false, ErrUnavailable
-	}
-	if result != nil {
-		if len(saved.Value) == 0 || string(saved.Value) == "null" {
-			return false, ErrUnavailable
-		}
-		if err := json.Unmarshal(saved.Value, result); err != nil {
-			return false, sqlError(ctx, err)
-		}
-	}
-	return true, nil
+	return data, nil
 }
 
-// requestResult distinguishes a committed success without a body from a reservation.
-type requestResult struct {
-	Version int             `json:"version"`
-	Value   json.RawMessage `json:"value,omitempty"`
-}
-
-func (r *requestRepo) Save(ctx context.Context, request Request, result any) error {
-	saved := requestResult{Version: 1}
-	if result != nil {
-		value, err := json.Marshal(result)
-		if err != nil {
-			return sqlError(ctx, err)
-		}
-		if string(value) == "null" {
-			return ErrUnavailable
-		}
-		saved.Value = value
-	}
-	encoded, err := json.Marshal(saved)
+func (s *sqlExecutor) save(ctx context.Context, request Request, encoded []byte) error {
+	// The callback may have outlived the reservation. Start retention at result persistence.
+	res, err := s.manager.ExecContext(ctx, s.q.save, encoded, s.retentionMicros, request.ID)
 	if err != nil {
 		return sqlError(ctx, err)
 	}
-	query := sqlstore.Bind(r.dialect, "UPDATE idempotency_records SET result=? WHERE request_id=? AND result IS NULL")
-	res, err := r.tx.ExecContext(ctx, query, encoded, request.ID)
-	if err != nil {
-		return sqlError(ctx, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil || n != 1 {
+	// RowsAffected failures and missing reservations have the same RPC outcome.
+	if sqlstore.OneRow(res, nil, ErrUnavailable) != nil {
 		return ErrUnavailable
 	}
 	return nil
@@ -202,8 +147,12 @@ func cleanExpired(ctx context.Context, manager transaction.Database, cutoff time
 	if err != nil {
 		return err
 	}
+	query := mysql.Clean
+	if manager.Dialect() == transaction.PostgreSQL {
+		query = sqlstore.Bind(transaction.PostgreSQL, postgres.Clean)
+	}
 	for {
-		res, err := db.ExecContext(ctx, statements(manager.Dialect()).clean, cutoff.UTC())
+		res, err := db.ExecContext(ctx, query, cutoff.UTC())
 		if err != nil {
 			return err
 		}
@@ -247,18 +196,4 @@ func sqlError(ctx context.Context, err error) error {
 	}
 	log.ErrorContext(ctx, "SQL idempotency storage failed", "err", err)
 	return ErrUnavailable
-}
-
-func observeSQLRequest(ctx context.Context, request Request, err *error) {
-	outcome := "executed"
-	switch {
-	case stderrors.Is(*err, ErrIdempotencyReplayed):
-		outcome = "replay"
-	case stderrors.Is(*err, ErrConflict):
-		outcome = "conflict"
-	case *err != nil:
-		outcome = "error"
-	}
-	count, _ := otel.Meter("github.com/lwbio/kit/idem").Int64Counter("mutation.requests")
-	count.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", request.Operation), attribute.String("outcome", outcome)))
 }

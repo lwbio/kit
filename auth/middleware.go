@@ -53,6 +53,9 @@ func (a *Auth) User() middleware.Middleware {
 }
 
 func (a *Auth) Service() middleware.Middleware {
+	if a.authenticationOnly {
+		return a.ServiceServer()
+	}
 	return middleware.Chain(a.ServiceServer(), a.ServiceAuthorize())
 }
 
@@ -292,10 +295,19 @@ func (a *Auth) ServiceServer() middleware.Middleware {
 				if subject.Claims[a.callers.MachineClaim] != a.callers.MachineValue {
 					return nil, unauthorized()
 				}
-				service.ID = a.callers.Principals[subject.Subject]
+				if a.callers.IDClaim != "" {
+					service.ID, _ = subject.Claims[a.callers.IDClaim].(string)
+				} else {
+					service.ID = a.callers.Principals[subject.Subject]
+				}
 			}
 			if !ServiceActor(service.ID).Valid() {
 				return nil, unauthorized()
+			}
+			if check := a.callers.CheckActive; check != nil {
+				if err := check(ctx, raw); err != nil {
+					return nil, verificationError(err)
+				}
 			}
 			p := principal{service: service}
 			if values := tr.RequestHeader().Values(ActorHeader); len(values) > 0 {
@@ -317,8 +329,11 @@ func (a *Auth) ServiceAuthorize() middleware.Middleware {
 			if !ok || serviceOf(tr.Operation()) == "" {
 				return nil, forbidden()
 			}
+			if a.authenticationOnly {
+				return nil, forbidden()
+			}
 			service, ok := ServiceFromContext(ctx)
-			if !ok || a.service == nil {
+			if !ok || (a.service == nil && a.serviceVerifier == nil) {
 				return nil, unauthorized()
 			}
 			check, err := a.policy.decision()

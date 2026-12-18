@@ -62,7 +62,7 @@ example's plaintext listeners to the TLS proxies.
 After the publisher declares the OrderCreatedEvent exchange, start
 `RunOrderAudit(ctx, rabbitURL)` in another process using the same broker.
 It binds `orders.created` and logs `order_id` and the structured actor fields when present.
-The example retries unroutable events. Call CreateOrder with a UUIDv4 request_id, a new order_id, sku_id
+The example retries unroutable events. Call CreateOrder with a UUIDv7 request_id, a new order_id, sku_id
 `sku-1` and quantity 3. Repeating the same request leaves 7 units in stock.
 
 ## Delivery and replay
@@ -72,6 +72,6 @@ independently and may arrive in either order. An accepted order can still
 fail inventory reservation. The example leaves business compensation to
 the application. The inventory service commits its idempotency record with
 the stock update so a lost reply can safely trigger a replay. SQL and Redis
-idempotency default to 30 days. Use `idem.WithRetention` for SQL and
-`idem.WithRedisRetention` for Redis. Keep the replay window long enough
+idempotency default to 30 days. Use `idem.WithRetention` for either
+executor. Keep the replay window long enough
 for manual recovery as well as automated retries.

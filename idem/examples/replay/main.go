@@ -22,12 +22,16 @@ import (
 
 type items struct {
 	pb.UnimplementedItemServiceServer
-	calls atomic.Int32
+	calls    atomic.Int32
+	executor idem.Executor
 }
 
-func (s *items) CreateItem(_ context.Context, req *pb.CreateItemRequest) (*pb.Item, error) {
-	s.calls.Add(1)
-	return &pb.Item{Name: req.Parent + "/items/" + uuid.NewString(), Title: req.Item.Title}, nil
+func (s *items) CreateItem(ctx context.Context, req *pb.CreateItemRequest) (*pb.Item, error) {
+	item, _, err := idem.Do(ctx, s.executor, func(context.Context) (*pb.Item, error) {
+		s.calls.Add(1)
+		return &pb.Item{Name: req.Parent + "/items/" + uuid.NewString(), Title: req.Item.Title}, nil
+	})
+	return item, err
 }
 
 func main() {
@@ -49,8 +53,8 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	server := kgrpc.NewServer(kgrpc.Listener(listener), kgrpc.Middleware(idem.Server(cache)))
-	svc := &items{}
+	server := kgrpc.NewServer(kgrpc.Listener(listener), kgrpc.Middleware(idem.Server()))
+	svc := &items{executor: idem.Redis(cache)}
 	pb.RegisterItemServiceServer(server, svc)
 	go func() {
 		if err := server.Start(ctx); err != nil {
@@ -66,7 +70,7 @@ func run() error {
 	}
 	defer conn.Close()
 	client := pb.NewItemServiceClient(conn)
-	req := &pb.CreateItemRequest{Parent: "projects/demo", RequestId: uuid.NewString(), Item: &pb.Item{Title: "pump"}}
+	req := &pb.CreateItemRequest{Parent: "projects/demo", RequestId: idem.NewRequestID(), Item: &pb.Item{Title: "pump"}}
 	first, err := client.CreateItem(ctx, req)
 	if err != nil {
 		return err

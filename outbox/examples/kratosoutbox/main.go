@@ -77,13 +77,13 @@ func run(ctx context.Context) error {
 	}
 	// Keep prior demo runs separate, including their pending deliveries.
 	id := uuid.NewString()
-	req := &pb.CreateOrderRequest{OrderId: id, SkuId: "sku-" + id, Quantity: 3, RequestId: uuid.NewString()}
+	req := &pb.CreateOrderRequest{OrderId: id, SkuId: "sku-" + id, Quantity: 3, RequestId: idem.NewRequestID()}
 	if err := prepare(ctx, tx, req.SkuId); err != nil {
 		return err
 	}
 
 	stockAPI := commandServer("127.0.0.1:0")
-	pb.RegisterInventoryServiceServer(stockAPI, &inventory{data: &Data{tx}})
+	pb.RegisterInventoryServiceServer(stockAPI, &inventory{data: newData(tx)})
 	addr, err := serve(ctx, stockAPI)
 	if err != nil {
 		return err
@@ -146,7 +146,7 @@ func run(ctx context.Context) error {
 	defer sub.Stop(context.Background())
 
 	api := commandServer("127.0.0.1:0")
-	pb.RegisterOrderServiceServer(api, &orders{data: &Data{tx}, events: publisher, stock: pb.NewInventoryServiceOutboxClient(stock)})
+	pb.RegisterOrderServiceServer(api, &orders{data: newData(tx), events: publisher, stock: pb.NewInventoryServiceOutboxClient(stock)})
 	endpoint, err := serve(ctx, api)
 	if err != nil {
 		return err

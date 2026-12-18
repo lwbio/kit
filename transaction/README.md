@@ -14,8 +14,10 @@ Generate Ent with `--feature sql/execquery` and supply the pool backing the
 client. Pass the callback context to each repository. Outbox accepts
 `transaction.Database` and executes SQL inside that scope. Calling ExecContext
 or QueryContext outside an active transaction returns `ErrTransactionRequired`.
-`idem.ExecTransaction` uses the full Manager to open and commit its own scope.
-Nested calls on one manager reuse the transaction. A nested error marks it for rollback even when
+`idem.Do(ctx, idem.SQL(manager), fn)` requires the outermost scope.
+Commit and rollback errors preserve their causes and match `ErrCommitFailed`
+or `ErrRollbackFailed` through `errors.Is`.
+Nested `ExecTx` calls on one manager reuse the transaction. A nested error marks it for rollback even when
 the caller ignores the error. A foreign or expired transaction is rejected.
 `transaction.AfterCommit` runs callbacks after the outer commit. Use
 `transaction.WithReadOnly()` and `transaction.WithIsolation(level)` on ExecTx.

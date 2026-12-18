@@ -4,7 +4,7 @@ package main
 
 import (
 	"context"
-	"errors"
+
 	"log/slog"
 
 	"github.com/go-kratos/kratos/v3"
@@ -22,12 +22,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// Data adapts the application's existing idempotency-aware transaction interface.
-type Data struct{ *gormtx.Manager }
-
-func (d *Data) ExecTx(ctx context.Context, fn func(context.Context) error, opts ...idem.TxOption) error {
-	return idem.ExecTransaction(ctx, d.Manager, fn, opts...)
+type Data struct {
+	*gormtx.Manager
+	commands idem.Executor
 }
+
+func newData(tx *gormtx.Manager) *Data { return &Data{Manager: tx, commands: idem.SQL(tx)} }
 
 type itemRepo struct {
 	data      *Data
@@ -44,24 +44,15 @@ func (r *itemRepo) Created(ctx context.Context, id string) error {
 	return err
 }
 
-type Items struct {
-	tx interface {
-		ExecTx(context.Context, func(context.Context) error, ...idem.TxOption) error
-	}
-	repo *itemRepo
-}
+type Items struct{ repo *itemRepo }
 
-// Create receives the request identity from the Kratos idempotency middleware.
 func (s *Items) Create(ctx context.Context, id string) error {
-	err := s.tx.ExecTx(ctx, func(ctx context.Context) error {
+	_, _, err := idem.Do(ctx, s.repo.data.commands, func(ctx context.Context) (struct{}, error) {
 		if err := s.repo.Create(ctx, id); err != nil {
-			return err
+			return struct{}{}, err
 		}
-		return s.repo.Created(ctx, id)
+		return struct{}{}, s.repo.Created(ctx, id)
 	})
-	if errors.Is(err, idem.ErrIdempotencyReplayed) {
-		return nil
-	}
 	return err
 }
 
@@ -77,13 +68,13 @@ func Run(ctx context.Context, db *gorm.DB, rabbitURL string, api func(*Items) tr
 	if err != nil {
 		return err
 	}
-	data := &Data{Manager: tx}
+	data := newData(tx)
 	publisher, err := pubsub.NewPublisher(runtime, pubsub.WithNamespace("production"),
 		pubsub.WithEvents(pb.Event_EVENT_ITEM_CREATED), pubsub.WithOutbox(data.Manager))
 	if err != nil {
 		return err
 	}
-	items := &Items{tx: data, repo: &itemRepo{data: data, publisher: publisher}}
+	items := &Items{repo: &itemRepo{data: data, publisher: publisher}}
 	return kratos.New(kratos.Name("items"), kratos.Context(ctx), kratos.Server(api(items), publisher)).Run()
 }
 
@@ -102,15 +93,10 @@ type inventory struct {
 
 // Both commands return an empty response, including on a successful replay.
 func (d *Data) command(ctx context.Context, fn func(context.Context) error) (*emptypb.Empty, error) {
-	identity := idem.RequestFromContext(ctx)
-	if identity.ID == "" {
-		return nil, kerrors.BadRequest("REQUEST_ID_REQUIRED", "missing request_id")
-	}
-	err := d.ExecTx(ctx, fn)
-	if err != nil && !errors.Is(err, idem.ErrIdempotencyReplayed) {
-		return nil, err
-	}
-	return &emptypb.Empty{}, nil
+	reply, _, err := idem.Do(ctx, d.commands, func(ctx context.Context) (*emptypb.Empty, error) {
+		return &emptypb.Empty{}, fn(ctx)
+	})
+	return reply, err
 }
 
 func (s *orders) CreateOrder(ctx context.Context, r *pb.CreateOrderRequest) (*emptypb.Empty, error) {
@@ -146,7 +132,7 @@ func (s *inventory) ReserveStock(ctx context.Context, r *pb.ReserveStockRequest)
 }
 
 func commandServer(addr string, before ...middleware.Middleware) *kgrpc.Server {
-	chain := append(before, idem.Server(nil))
+	chain := append(before, idem.Server())
 	return kgrpc.NewServer(kgrpc.Address(addr), kgrpc.Middleware(chain...))
 }
 
@@ -196,7 +182,7 @@ func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr 
 		return err
 	}
 	api := commandServer(addr, before...)
-	pb.RegisterOrderServiceServer(api, &orders{data: &Data{tx}, events: events, stock: pb.NewInventoryServiceOutboxClient(client)})
+	pb.RegisterOrderServiceServer(api, &orders{data: newData(tx), events: events, stock: pb.NewInventoryServiceOutboxClient(client)})
 	return kratos.New(kratos.Name("orders"), kratos.Context(ctx), kratos.Server(api, events, client)).Run()
 }
 
@@ -249,6 +235,6 @@ func runInventory(ctx context.Context, db *gorm.DB, addr string, before ...middl
 		return err
 	}
 	api := commandServer(addr, before...)
-	pb.RegisterInventoryServiceServer(api, &inventory{data: &Data{tx}})
+	pb.RegisterInventoryServiceServer(api, &inventory{data: newData(tx)})
 	return kratos.New(kratos.Name("inventory"), kratos.Context(ctx), kratos.Server(api)).Run()
 }

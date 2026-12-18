@@ -41,6 +41,35 @@ func Permanent(code, message string) error {
 	return &Failure{Code: code, Message: message}
 }
 
+type retryable struct{ error }
+
+func (e retryable) Unwrap() error { return e.error }
+
+// Retryable requests another delivery within the subscription's retry budget.
+// Only use it when repeating the work is safe. Redis releases the claim on
+// this signal. Retryable(nil) returns nil. Ordinary errors go to dead letters.
+func Retryable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return retryable{err}
+}
+
+func isRetryable(err error) bool {
+	// A permanent failure takes precedence. A marker on one branch of a
+	// joined error cannot authorize replay of the other branches.
+	var failure *Failure
+	if errors.As(err, &failure) {
+		return false
+	}
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if _, ok := cause.(retryable); ok {
+			return true
+		}
+	}
+	return false
+}
+
 type Handler func(context.Context, Message) error
 
 // Middleware wraps a consumer handler. Configuration order is outermost first.
@@ -48,12 +77,16 @@ type Handler func(context.Context, Message) error
 type Middleware func(Handler) Handler
 
 type deliveryKey struct{}
+type delivery struct {
+	message Message
+	queue   string
+}
 
 // MessageFromContext exposes stable IDs and attempt metadata to typed handlers.
 // Treat the returned message and its headers as read-only.
 func MessageFromContext(ctx context.Context) (Message, bool) {
-	m, ok := ctx.Value(deliveryKey{}).(Message)
-	return m, ok
+	d, ok := ctx.Value(deliveryKey{}).(delivery)
+	return d.message, ok
 }
 
 type Subscription struct {
@@ -102,6 +135,9 @@ func WithBindingKeys(keys ...string) SubscriptionOption {
 func WithConcurrency(workers, prefetch int) SubscriptionOption {
 	return func(s *Subscription) { s.Concurrency = workers; s.Prefetch = prefetch }
 }
+
+// WithRetries sets the shared delay schedule for explicit handler retries
+// and transient idempotency errors. Passing no delays disables retries.
 func WithRetries(delays ...time.Duration) SubscriptionOption {
 	return func(s *Subscription) { s.Retries = append([]time.Duration{}, delays...) }
 }

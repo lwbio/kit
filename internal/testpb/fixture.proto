@@ -6,7 +6,6 @@ import "aip/list.proto";
 import "auth/options.proto";
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
-import "google/api/field_info.proto";
 import "google/api/resource.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/field_mask.proto";
@@ -70,10 +69,8 @@ message CreateItemRequest {
   Item item = 1 [(google.api.field_behavior) = REQUIRED];
 
   string request_id = 2 [
-    (google.api.field_info).format = UUID4,
-    (google.api.field_behavior) = OPTIONAL,
-    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.uuid = true
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
   ];
 }
 
@@ -141,10 +138,8 @@ message UpdateItemRequest {
   ];
 
   string request_id = 3 [
-    (google.api.field_info).format = UUID4,
-    (google.api.field_behavior) = OPTIONAL,
-    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.uuid = true
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
   ];
 }
 
@@ -155,10 +150,8 @@ message DeleteItemRequest {
   ];
 
   string request_id = 2 [
-    (google.api.field_info).format = UUID4,
-    (google.api.field_behavior) = OPTIONAL,
-    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.uuid = true
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
   ];
 }
 
@@ -229,10 +222,8 @@ message SyncItemsRequest {
   ];
 
   string request_id = 5 [
-    (google.api.field_info).format = UUID4,
-    (google.api.field_behavior) = OPTIONAL,
-    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.uuid = true
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
   ];
 }
 
@@ -272,7 +263,10 @@ service ItemService {
 }
 
 message ReserveStockRequest {
-  string request_id = 1;
+  string request_id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+  ];
   string order_id = 2 [(buf.validate.field).string.min_len = 1];
   string sku_id = 3 [(buf.validate.field).string.min_len = 1];
   int32 quantity = 4 [(buf.validate.field).int32.gt = 0];
@@ -291,7 +285,10 @@ message OrderCreatedEvent {
 }
 
 message CreateOrderRequest {
-  string request_id = 1;
+  string request_id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+  ];
   string order_id = 2;
   string sku_id = 3;
   int32 quantity = 4;

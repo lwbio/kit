@@ -55,10 +55,10 @@ func (s *inventory) ReserveStock(ctx context.Context, req *pb.ReserveStockReques
 	if identity.ID != req.RequestId {
 		return nil, status.Error(codes.InvalidArgument, "missing identity")
 	}
-	err := idem.ExecTransaction(ctx, s.tx, func(ctx context.Context) error {
-		return s.tx.DB(ctx).Exec("UPDATE grpc_inventory SET quantity=quantity-? WHERE id=?", req.Quantity, req.OrderId).Error
+	_, replayed, err := idem.Do(ctx, idem.SQL(s.tx), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, s.tx.DB(ctx).Exec("UPDATE grpc_inventory SET quantity=quantity-? WHERE id=?", req.Quantity, req.OrderId).Error
 	})
-	if errors.Is(err, idem.ErrIdempotencyReplayed) {
+	if replayed {
 		return &emptypb.Empty{}, nil
 	}
 	if err != nil {
@@ -134,6 +134,9 @@ func TestTransactionalRPC(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if uuid.MustParse(mid).Version() != 7 {
+				t.Fatal("expected UUIDv7")
+			}
 			if req.RequestId != "" {
 				t.Fatal("input mutated")
 			}
@@ -159,7 +162,7 @@ func TestTransactionalRPC(t *testing.T) {
 	if attempts != 0 {
 		t.Fatal("claimed offline")
 	}
-	server := kgrpc.NewServer(kgrpc.Listener(listener), kgrpc.Middleware(idem.Server(nil)),
+	server := kgrpc.NewServer(kgrpc.Listener(listener), kgrpc.Middleware(idem.Server()),
 		kgrpc.Options(grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{})))))
 	impl := &inventory{tx: tx, traceID: sc.TraceID()}
 	pb.RegisterInventoryServiceServer(server, impl)

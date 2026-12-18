@@ -996,7 +996,7 @@ var File_internal_testpb_fixture_proto protoreflect.FileDescriptor
 
 const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\n" +
-	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\x0eaip/list.proto\x1a\x12auth/options.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1bgoogle/api/field_info.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\x1a\x17validate/validate.proto\"\xd5\x03\n" +
+	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\x0eaip/list.proto\x1a\x12auth/options.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\x1a\x17validate/validate.proto\"\xd5\x03\n" +
 	"\x04Item\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\bR\x04name\x12!\n" +
 	"\x05title\x18\x02 \x01(\tB\v\xe2A\x01\x01\xbaH\x04r\x02\x18\x14R\x05title\x12&\n" +
@@ -1012,13 +1012,13 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\n" +
 	"\x06ACTIVE\x10\x01\x12\v\n" +
 	"\aDELETED\x10\x02:M\xeaAJ\n" +
-	"\x1atesting.kit.lwbio.com/Item\x12\x1fprojects/{project}/items/{item}*\x05items2\x04item\"\xec\x01\n" +
+	"\x1atesting.kit.lwbio.com/Item\x12\x1fprojects/{project}/items/{item}*\x05items2\x04item\"\xa9\x02\n" +
 	"\x11CreateItemRequest\x12o\n" +
 	"\x06parent\x18\x03 \x01(\tBW\xe2A\x01\x02\xfaA\x1f\n" +
 	"\x1dtesting.kit.lwbio.com/Project\xbaH.r,2*^projects/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$R\x06parent\x12.\n" +
-	"\x04item\x18\x01 \x01(\v2\x14.kit.testing.v1.ItemB\x04\xe2A\x01\x02R\x04item\x126\n" +
+	"\x04item\x18\x01 \x01(\v2\x14.kit.testing.v1.ItemB\x04\xe2A\x01\x02R\x04item\x12s\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tB\x17\xe2A\x01\x01\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01\xe2\x8c\xcf\xd7\b\x02\b\x01R\trequestId\"I\n" +
+	"request_id\x18\x02 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\"I\n" +
 	"\x0eGetItemRequest\x127\n" +
 	"\x04name\x18\x01 \x01(\tB#\xe2A\x01\x02\xfaA\x1c\n" +
 	"\x1atesting.kit.lwbio.com/ItemR\x04name\"\x9d\x03\n" +
@@ -1031,19 +1031,19 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x06filter\x18\x03 \x01(\tBR\xe2A\x01\x01¦\x1dJ\n" +
 	"\x13kit.testing.v1.Item\x12\x05title\x12\acontent\x12\tcompleted\x12\vcreate_time\x12\vupdate_timeR\x06filter\x12Y\n" +
 	"\border_by\x18\x04 \x01(\tB>\xe2A\x01\x01ʦ\x1d6\n" +
-	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\xe3\x01\n" +
+	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\xa0\x02\n" +
 	"\x11UpdateItemRequest\x12.\n" +
 	"\x04item\x18\x01 \x01(\v2\x14.kit.testing.v1.ItemB\x04\xe2A\x01\x02R\x04item\x12f\n" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskB)\xe2A\x01\x01\xb2\xa6\x1d!\n" +
 	"\x04item\x12\x05title\x12\acontent\x12\tcompletedR\n" +
-	"updateMask\x126\n" +
+	"updateMask\x12s\n" +
 	"\n" +
-	"request_id\x18\x03 \x01(\tB\x17\xe2A\x01\x01\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01\xe2\x8c\xcf\xd7\b\x02\b\x01R\trequestId\"\x84\x01\n" +
+	"request_id\x18\x03 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\"\xc1\x01\n" +
 	"\x11DeleteItemRequest\x127\n" +
 	"\x04name\x18\x01 \x01(\tB#\xe2A\x01\x02\xfaA\x1c\n" +
-	"\x1atesting.kit.lwbio.com/ItemR\x04name\x126\n" +
+	"\x1atesting.kit.lwbio.com/ItemR\x04name\x12s\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tB\x17\xe2A\x01\x01\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01\xe2\x8c\xcf\xd7\b\x02\b\x01R\trequestId\"\x9a\x03\n" +
+	"request_id\x18\x02 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\"\x9a\x03\n" +
 	"\x11WatchItemsRequest\x12o\n" +
 	"\x06parent\x18\x05 \x01(\tBW\xe2A\x01\x02\xfaA\x1f\n" +
 	"\x1dtesting.kit.lwbio.com/Project\xbaH.r,2*^projects/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$R\x06parent\x12(\n" +
@@ -1053,7 +1053,7 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x06filter\x18\x03 \x01(\tBR\xe2A\x01\x01¦\x1dJ\n" +
 	"\x13kit.testing.v1.Item\x12\x05title\x12\acontent\x12\tcompleted\x12\vcreate_time\x12\vupdate_timeR\x06filter\x12Y\n" +
 	"\border_by\x18\x04 \x01(\tB>\xe2A\x01\x01ʦ\x1d6\n" +
-	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\x90\x03\n" +
+	"\x13kit.testing.v1.Item\x12\x05title\x12\vcreate_time\x12\vupdate_timeR\aorderBy\"\xcd\x03\n" +
 	"\x10SyncItemsRequest\x12r\n" +
 	"\x06parent\x18\x06 \x01(\tBZ\xe2A\x01\x01\xfaA\x1f\n" +
 	"\x1dtesting.kit.lwbio.com/Project\xbaH1\xd8\x01\x01r,2*^projects/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$R\x06parent\x12\x1c\n" +
@@ -1062,9 +1062,9 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x04name\x18\x03 \x01(\tB#\xe2A\x01\x01\xfaA\x1c\n" +
 	"\x1atesting.kit.lwbio.com/ItemR\x04name\x12E\n" +
 	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskB\b\xe2A\x01\x01\xb8\xa6\x1d\x01R\n" +
-	"updateMask\x126\n" +
+	"updateMask\x12s\n" +
 	"\n" +
-	"request_id\x18\x05 \x01(\tB\x17\xe2A\x01\x01\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01\xe2\x8c\xcf\xd7\b\x02\b\x01R\trequestId\"\x87\x01\n" +
+	"request_id\x18\x05 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\"\x87\x01\n" +
 	"\x10ItemCreatedEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x129\n" +
 	"\n" +
@@ -1074,20 +1074,20 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x129\n" +
 	"\n" +
 	"event_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\teventTime\x12,\n" +
-	"\x06before\x18\x03 \x01(\v2\x14.kit.testing.v1.ItemR\x06before\"\x9d\x01\n" +
-	"\x13ReserveStockRequest\x12\x1d\n" +
+	"\x06before\x18\x03 \x01(\v2\x14.kit.testing.v1.ItemR\x06before\"\xf3\x01\n" +
+	"\x13ReserveStockRequest\x12s\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12\"\n" +
+	"request_id\x18\x01 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\x12\"\n" +
 	"\border_id\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\aorderId\x12\x1e\n" +
 	"\x06sku_id\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x05skuId\x12#\n" +
 	"\bquantity\x18\x04 \x01(\x05B\a\xbaH\x04\x1a\x02 \x00R\bquantity\"a\n" +
 	"\x11OrderCreatedEvent\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x15\n" +
 	"\x06sku_id\x18\x02 \x01(\tR\x05skuId\x12\x1a\n" +
-	"\bquantity\x18\x03 \x01(\x05R\bquantity\"\x81\x01\n" +
-	"\x12CreateOrderRequest\x12\x1d\n" +
+	"\bquantity\x18\x03 \x01(\x05R\bquantity\"\xd7\x01\n" +
+	"\x12CreateOrderRequest\x12s\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12\x19\n" +
+	"request_id\x18\x01 \x01(\tBT\xe2A\x01\x02\xbaHMrK2I(?i)^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$R\trequestId\x12\x19\n" +
 	"\border_id\x18\x02 \x01(\tR\aorderId\x12\x15\n" +
 	"\x06sku_id\x18\x03 \x01(\tR\x05skuId\x12\x1a\n" +
 	"\bquantity\x18\x04 \x01(\x05R\bquantity*\xd7\x01\n" +

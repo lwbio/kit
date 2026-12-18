@@ -18,7 +18,7 @@ test:
 
 examples-local:
 	@set -e; for example in aip/examples/list aip/filtering/examples/match aip/pagination/examples/pages \
-		grpcclient/examples/storage project/examples/identity resourcename/examples/items stream/examples/chunks validate/examples/update; do \
+		grpcclient/examples/storage project/examples/identity resourcename/examples/items stream/examples/chunks validate/examples/update worker/examples/basic worker/examples/kratos; do \
 		echo "== $$example"; go run ./$$example; \
 	done
 
@@ -29,7 +29,7 @@ examples-down:
 	docker compose -f compose.examples.yaml down --volumes
 
 examples: examples-local examples-up
-	@set -e; for example in aip/gormquery/examples/items idem/examples/replay pubsub/examples/delivery \
-		outbox/examples/kratosoutbox scheduler/examples/replicas transaction/examples/stock; do \
+	@set -e; for example in aip/gormquery/examples/items idem/examples/replay idem/examples/transaction pubsub/examples/delivery \
+		outbox/examples/kratosoutbox worker/examples/replicas transaction/examples/stock; do \
 		echo "== $$example"; go run ./$$example; \
 	done

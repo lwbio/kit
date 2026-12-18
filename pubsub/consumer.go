@@ -125,7 +125,6 @@ func (r *Subscriber) process(ctx context.Context, g *generation, reg registratio
 		outcome = "invalid_protocol"
 		return d.Ack(false)
 	}
-	ctx = context.WithValue(ctx, deliveryKey{}, m)
 	span.SetAttributes(attribute.Int64("pubsub.attempt", int64(m.Attempt)))
 	handlerErr := r.invokeHandler(ctx, reg, m)
 	if ctx.Err() != nil {
@@ -134,9 +133,8 @@ func (r *Subscriber) process(ctx context.Context, g *generation, reg registratio
 	if handlerErr != nil {
 		span.RecordError(handlerErr)
 		span.SetStatus(codes.Error, "handler failed")
-		var failure *Failure
-		permanent := errors.As(handlerErr, &failure)
-		if !permanent && int(m.Attempt) < len(reg.Retries) {
+		retry := isRetryable(handlerErr)
+		if retry && int(m.Attempt) < len(reg.Retries) {
 			m.Attempt++
 			if err = r.sender.send(ctx, g, "", topology.RetryQueue(reg.queue, int(m.Attempt)), true, m.Publishing()); err != nil {
 				return err
@@ -146,14 +144,18 @@ func (r *Subscriber) process(ctx context.Context, g *generation, reg registratio
 			outcome = "retry"
 			return d.Ack(false)
 		}
-		if failure == nil {
-			failure = &Failure{Code: "RETRIES_EXHAUSTED", Message: "event processing failed"}
+		reason, code := "handler_error", "HANDLER_ERROR"
+		var failure *Failure
+		var panicErr *handlerPanic
+		switch {
+		case retry:
+			reason, code = "retries_exhausted", "RETRIES_EXHAUSTED"
+		case errors.As(handlerErr, &failure):
+			reason, code = "permanent_error", failure.Code
+		case errors.As(handlerErr, &panicErr):
+			reason, code = "handler_panic", "HANDLER_PANIC"
 		}
-		reason := "retries_exhausted"
-		if permanent {
-			reason = "permanent_error"
-		}
-		if err = r.sender.send(ctx, g, "", topology.DeadQueue(reg.queue), true, deadLetterPublishing(m.Publishing(), reg, reason, failure.Code)); err != nil {
+		if err = r.sender.send(ctx, g, "", topology.DeadQueue(reg.queue), true, deadLetterPublishing(m.Publishing(), reg, reason, code)); err != nil {
 			return err
 		}
 		r.stats.deadLetters.Add(1)
@@ -182,6 +184,7 @@ func deadLetterPublishing(p amqp.Publishing, reg registration, reason, code stri
 
 func (r *Subscriber) invokeHandler(ctx context.Context, reg registration, m Message) error {
 	start := time.Now()
+	ctx = context.WithValue(ctx, deliveryKey{}, delivery{message: m, queue: reg.queue})
 	err := invoke(ctx, reg.Handler, m)
 	elapsed := time.Since(start)
 	outcome := "success"

@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	rules "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
-	v1 "github.com/lwbio/kit/internal/testpb"
-	annotations "github.com/lwbio/kit/validate/validatepb"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
+	v1 "github.com/lwbio/kit/internal/testpb"
+	annotations "github.com/lwbio/kit/validate/validatepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -23,12 +23,13 @@ import (
 )
 
 func TestValidatorRequests(t *testing.T) {
+	const requestID = "f47ac10b-58cc-7372-a567-0e02b2c3d479"
 	id := "projects/default/items/" + uuid.NewString()
 	create := func(title, content string) proto.Message {
-		return &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: title, Content: content}}
+		return &v1.CreateItemRequest{RequestId: requestID, Parent: "projects/default", Item: &v1.Item{Title: title, Content: content}}
 	}
 	update := func(paths []string, title, content string) proto.Message {
-		return &v1.UpdateItemRequest{
+		return &v1.UpdateItemRequest{RequestId: requestID,
 			Item: &v1.Item{Name: id, Title: title, Content: content}, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
 		}
 	}
@@ -37,26 +38,26 @@ func TestValidatorRequests(t *testing.T) {
 		req   proto.Message
 		field string
 	}{
-		{"create_name_without_field_rules", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Name: "bad", Title: "ok"}}, ""},
-		{"update_name_checked_by_service", &v1.UpdateItemRequest{Item: &v1.Item{Completed: true}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"completed"}}}, ""},
-		{"implicit_selected_title", &v1.UpdateItemRequest{Item: &v1.Item{Name: id, Title: " "}}, ""},
-		{"implicit_completed_only", &v1.UpdateItemRequest{Item: &v1.Item{Name: id, Completed: true}}, ""},
+		{"create_name_without_field_rules", &v1.CreateItemRequest{RequestId: requestID, Parent: "projects/default", Item: &v1.Item{Name: "bad", Title: "ok"}}, ""},
+		{"update_name_checked_by_service", &v1.UpdateItemRequest{RequestId: requestID, Item: &v1.Item{Completed: true}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"completed"}}}, ""},
+		{"implicit_selected_title", &v1.UpdateItemRequest{RequestId: requestID, Item: &v1.Item{Name: id, Title: " "}}, ""},
+		{"implicit_completed_only", &v1.UpdateItemRequest{RequestId: requestID, Item: &v1.Item{Name: id, Completed: true}}, ""},
 		{"empty_mask_ignores_bad_title", update(nil, strings.Repeat("x", 21), ""), ""},
-		{"sync_delegated_resource", &v1.SyncItemsRequest{Parent: "projects/default", Action: "update", Item: &v1.Item{Completed: true}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"completed"}}}, ""},
+		{"sync_delegated_resource", &v1.SyncItemsRequest{RequestId: requestID, Parent: "projects/default", Action: "update", Item: &v1.Item{Completed: true}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"completed"}}}, ""},
 		{"sync_outer_request_id", &v1.SyncItemsRequest{Parent: "projects/default", Action: "create", RequestId: "bad"}, "request_id"},
 		{"unicode_limits", create(strings.Repeat("界", 20), strings.Repeat("文", 200)), ""},
 		{"title_over", create(strings.Repeat("界", 21), ""), "item.title"},
 		{"content_over", create("ok", strings.Repeat("文", 201)), "item.content"},
 		{"blank", create(" \t\n\u0085\u00a0\u3000", ""), ""},
-		{"required", &v1.CreateItemRequest{Parent: "projects/default"}, "item"},
-		{"ignored_output_field", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "ok", CreateTime: &timestamppb.Timestamp{Seconds: 253402300800}}}, ""},
-		{"unselected_timestamp", &v1.UpdateItemRequest{Item: &v1.Item{Name: id, CreateTime: &timestamppb.Timestamp{Seconds: 253402300800}}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"completed"}}}, ""},
+		{"required", &v1.CreateItemRequest{RequestId: requestID, Parent: "projects/default"}, "item"},
+		{"ignored_output_field", &v1.CreateItemRequest{RequestId: requestID, Parent: "projects/default", Item: &v1.Item{Title: "ok", CreateTime: &timestamppb.Timestamp{Seconds: 253402300800}}}, ""},
+		{"unselected_timestamp", &v1.UpdateItemRequest{RequestId: requestID, Item: &v1.Item{Name: id, CreateTime: &timestamppb.Timestamp{Seconds: 253402300800}}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"completed"}}}, ""},
 		{"get_uuid", &v1.GetItemRequest{Name: id}, ""},
 		{"get_bad", &v1.GetItemRequest{Name: "bad"}, ""},
-		{"delete_zero", &v1.DeleteItemRequest{Name: "projects/default/items/" + uuid.Nil.String()}, ""},
-		{"request_id_uppercase", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "ok"}, RequestId: strings.ToUpper("f47ac10b-58cc-4372-a567-0e02b2c3d479")}, ""},
+		{"delete_zero", &v1.DeleteItemRequest{RequestId: requestID, Name: "projects/default/items/" + uuid.Nil.String()}, ""},
+		{"request_id_uppercase", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "ok"}, RequestId: strings.ToUpper(requestID)}, ""},
 		{"request_id_v7", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "ok"}, RequestId: "00000000-0000-7000-8000-000000000001"}, ""},
-		{"request_id_zero", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "ok"}, RequestId: uuid.Nil.String()}, ""},
+		{"request_id_zero", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "ok"}, RequestId: uuid.Nil.String()}, "request_id"},
 		{"request_id_invalid", &v1.CreateItemRequest{Parent: "projects/default", Item: &v1.Item{Title: "ok"}, RequestId: "bad"}, "request_id"},
 		{"unselected_ignored", update([]string{"completed"}, strings.Repeat("x", 21), strings.Repeat("x", 201)), ""},
 		{"selected_title", update([]string{"title"}, "", ""), ""},

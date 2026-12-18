@@ -46,6 +46,8 @@ type Manager interface {
 }
 
 var (
+	ErrCommitFailed              = scope.CommitFailed
+	ErrRollbackFailed            = scope.RollbackFailed
 	ErrTransactionRequired       = scope.Required
 	ErrTransactionConflict       = scope.Conflict
 	ErrTransactionOptionConflict = scope.OptionConflict

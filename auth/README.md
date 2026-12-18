@@ -332,3 +332,19 @@ outboxes carry the same unpadded Base64URL Protobuf in `x-actor`.
 `actor.String()` is a log label. Only `actor.Encode()` produces the wire value.
 Old string actors are rejected and legacy user headers are ignored.
 Consumers clear ambient identities before restoring the event actor.
+
+### Authentication-only service endpoints
+
+Use `WithServiceAuthenticationOnly()` alongside one inbound service credential
+option to authenticate unary, streaming and HTTP callers without checking RPC
+permissions. The default still requires a policy. Passing a policy together
+with this option fails at construction. Calling `ServiceAuthorize()` explicitly
+in this mode denies access. Application resource checks remain necessary.
+
+For JWT credentials, choose exactly one of `ServiceConfig.Principals` or
+`ServiceConfig.IDClaim`. The latter must identify a stable, unique application
+in an issuer-controlled signed string claim. A separate machine claim is
+required. The optional `CheckActive` callback runs after local validation on
+each request or new stream. Use `casdoor.NewIntrospector` with the HTTPS
+introspection URL and resource server credentials to check revocation without
+caching. Inactive tokens produce 401. Provider failures produce 503.

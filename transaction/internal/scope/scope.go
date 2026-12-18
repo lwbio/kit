@@ -10,6 +10,8 @@ import (
 )
 
 var (
+	CommitFailed   = errors.New("transaction: commit failed")
+	RollbackFailed = errors.New("transaction: rollback failed")
 	Required       = errors.New("transaction: active transaction required")
 	Conflict       = errors.New("transaction: different manager")
 	OptionConflict = errors.New("transaction: incompatible nested options")
@@ -110,7 +112,7 @@ type Tx interface {
 	Rollback() error
 }
 
-func Run[T Tx](ctx context.Context, owner any, begin func(context.Context, *sql.TxOptions) (T, error), fn func(context.Context) error, opts ...Option) error {
+func Run[T Tx](ctx context.Context, owner any, begin func(context.Context, *sql.TxOptions) (T, error), fn func(context.Context) error, opts ...Option) (err error) {
 	var o Options
 	for _, opt := range opts {
 		if opt != nil {
@@ -131,7 +133,9 @@ func Run[T Tx](ctx context.Context, owner any, begin func(context.Context, *sql.
 	defer func() {
 		if !finished {
 			s.close()
-			_ = tx.Rollback()
+			if cause := tx.Rollback(); cause != nil && !errors.Is(cause, sql.ErrTxDone) {
+				err = errors.Join(err, RollbackFailed, cause)
+			}
 		}
 	}()
 	err = fn(context.WithValue(ctx, key{}, s))
@@ -143,7 +147,7 @@ func Run[T Tx](ctx context.Context, owner any, begin func(context.Context, *sql.
 		return RollbackOnly
 	}
 	if err = tx.Commit(); err != nil {
-		return err
+		return errors.Join(CommitFailed, err)
 	}
 	finished = true
 	for _, hook := range s.hooks {
