@@ -12,8 +12,9 @@ import (
 func NewLogger(out io.Writer) *slog.Logger {
 	return log.NewLogger(
 		slog.NewJSONHandler(out, &slog.HandlerOptions{
-			AddSource: true,
-			Level:     slog.LevelInfo,
+			AddSource:   true,
+			ReplaceAttr: Redact,
+			Level:       slog.LevelInfo,
 		}),
 		log.WithExtractor(tracing.TraceAttrs),
 	).With(

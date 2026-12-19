@@ -13,6 +13,7 @@ import (
 	"github.com/go-kratos/kratos/v3/transport"
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	"github.com/lwbio/kit/auth"
+	authmq "github.com/lwbio/kit/auth/pubsub"
 	"github.com/lwbio/kit/grpcclient"
 	"github.com/lwbio/kit/idem"
 	pb "github.com/lwbio/kit/internal/testpb"
@@ -105,7 +106,7 @@ func (s *orders) CreateOrder(ctx context.Context, r *pb.CreateOrderRequest) (*em
 			return err
 		}
 		event := &pb.OrderCreatedEvent{OrderId: r.OrderId, SkuId: r.SkuId, Quantity: r.Quantity}
-		// Keep the transaction context so auth.Publisher can snapshot the actor.
+		// Keep the transaction context so authmq.Publisher can snapshot the actor.
 		if _, err := s.events.Append(ctx, pb.Event_EVENT_ORDER_CREATED, event, pubsub.WithRoutingKey("orders.created"), pubsub.WithErrorOnUnroutable()); err != nil {
 			return err
 		}
@@ -164,7 +165,7 @@ func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr 
 	events, err := pubsub.NewPublisher(
 		runtime,
 		pubsub.WithEvents(pb.Event_EVENT_ORDER_CREATED),
-		pubsub.WithPublisherMiddleware(auth.Publisher()),
+		pubsub.WithPublisherMiddleware(authmq.Publisher()),
 		pubsub.WithOutbox(tx))
 	if err != nil {
 		return err
@@ -192,7 +193,7 @@ func RunOrderAudit(ctx context.Context, rabbitURL string) error {
 	if err != nil {
 		return err
 	}
-	sub, err := pubsub.NewSubscriber(runtime, pubsub.WithSubscriberMiddleware(auth.Subscriber()))
+	sub, err := pubsub.NewSubscriber(runtime, pubsub.WithSubscriberMiddleware(authmq.Subscriber()))
 	if err != nil {
 		return err
 	}

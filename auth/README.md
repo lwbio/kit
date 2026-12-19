@@ -326,8 +326,14 @@ ctx = auth.WithActor(ctx, auth.SystemActor("daily-settlement",
 ))
 ```
 
-Use `pubsub.WithPublisherMiddleware(auth.Publisher())` and
-`pubsub.WithSubscriberMiddleware(auth.Subscriber())`. gRPC, pubsub and both
+Use `auth.ExplicitActorFromContext(ctx)` when a missing actor should remain
+absent. It preserves authenticated users, task actors and forwarded actors,
+including a forwarded service actor with the same ID as the caller.
+
+For messaging, import `authmq "github.com/lwbio/kit/auth/pubsub"`.
+The former `auth.Publisher()` and `auth.Subscriber()` have moved to this
+optional adapter. Use `pubsub.WithPublisherMiddleware(authmq.Publisher())`
+and `pubsub.WithSubscriberMiddleware(authmq.Subscriber())`. gRPC, pubsub and both
 outboxes carry the same unpadded Base64URL Protobuf in `x-actor`.
 `actor.String()` is a log label. Only `actor.Encode()` produces the wire value.
 Old string actors are rejected and legacy user headers are ignored.

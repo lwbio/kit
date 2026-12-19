@@ -9,7 +9,7 @@ import (
 
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	"github.com/google/uuid"
-	"github.com/lwbio/kit/auth"
+	authmq "github.com/lwbio/kit/auth/pubsub"
 	"github.com/lwbio/kit/grpcclient"
 	"github.com/lwbio/kit/idem"
 	pb "github.com/lwbio/kit/internal/testpb"
@@ -103,7 +103,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	publisher, err := pubsub.NewPublisher(broker, pubsub.WithEvents(pb.Event_EVENT_ORDER_CREATED),
-		pubsub.WithPublisherMiddleware(auth.Publisher()), pubsub.WithDestinationName(id), pubsub.WithOutbox(tx))
+		pubsub.WithPublisherMiddleware(authmq.Publisher()), pubsub.WithDestinationName(id), pubsub.WithOutbox(tx))
 	if err != nil {
 		return err
 	}
@@ -119,7 +119,7 @@ func run(ctx context.Context) error {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	sub, err := pubsub.NewSubscriber(broker, pubsub.WithSubscriberMiddleware(auth.Subscriber()))
+	sub, err := pubsub.NewSubscriber(broker, pubsub.WithSubscriberMiddleware(authmq.Subscriber()))
 	if err != nil {
 		return err
 	}

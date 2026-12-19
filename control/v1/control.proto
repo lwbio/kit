@@ -1,0 +1,142 @@
+syntax = "proto3";
+package kit.control.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/lwbio/kit/control/v1;v1";
+
+service OutboxService {
+  rpc ListMessages(MessageFilter) returns (Messages) {
+    option (google.api.http) = {get: "/v1/outboxMessages"};
+  }
+  rpc GetMessage(Key) returns (Message) {
+    option (google.api.http) = {get: "/v1/outboxMessages/{id}"};
+  }
+  rpc GetBacklog(MessageFilter) returns (Backlog) {
+    option (google.api.http) = {get: "/v1/outboxMessages:backlog"};
+  }
+  rpc RetryMessage(Key) returns (Message) {
+    option (google.api.http) = {
+      post: "/v1/outboxMessages/{id}:retry"
+      body: "*"
+    };
+  }
+  rpc RetryMessages(Keys) returns (Results) {
+    option (google.api.http) = {
+      post: "/v1/outboxMessages:retry"
+      body: "*"
+    };
+  }
+}
+message Key {
+  string id = 1;
+}
+message Keys {
+  repeated string ids = 1;
+}
+message Result {
+  string id = 1;
+  int32 code = 2;
+}
+message Results {
+  repeated Result results = 1;
+}
+message MessageFilter {
+  string project = 1;
+  string resource = 2;
+  string topic = 3;
+  string state = 4;
+  uint64 after = 5;
+  int32 limit = 6;
+}
+message Message {
+  string id = 1;
+  string topic = 2;
+  string project = 3;
+  string resource = 4;
+  string state = 5;
+  string failure_code = 6;
+  uint32 attempts = 7;
+  google.protobuf.Timestamp created = 8;
+}
+message Messages {
+  repeated Message messages = 1;
+  uint64 next = 2;
+}
+message Backlog {
+  int64 pending = 1;
+  int64 dead = 2;
+  int64 oldest_seconds = 3;
+}
+
+service TaskService {
+  rpc CreateTask(CreateRequest) returns (Task) {
+    option (google.api.http) = {
+      post: "/v1/tasks"
+      body: "*"
+    };
+  }
+  rpc ListTasks(TaskFilter) returns (Tasks) {
+    option (google.api.http) = {get: "/v1/tasks"};
+  }
+  rpc GetTask(Key) returns (Task) {
+    option (google.api.http) = {get: "/v1/tasks/{id}"};
+  }
+  rpc ControlTask(Action) returns (Task) {
+    option (google.api.http) = {
+      post: "/v1/tasks/{id}:control"
+      body: "*"
+    };
+  }
+  rpc ListHistory(HistoryRequest) returns (History) {
+    option (google.api.http) = {get: "/v1/tasks/{id}/history"};
+  }
+}
+message CreateRequest {
+  string kind = 1;
+  string request_id = 2;
+  google.protobuf.Any input = 3;
+}
+message Action {
+  string id = 1;
+  string action = 2;
+}
+message TaskFilter {
+  string kind = 1;
+  string state = 2;
+  uint64 after = 3;
+  int32 limit = 4;
+}
+message Task {
+  string id = 1;
+  string kind = 2;
+  string state = 3;
+  uint32 attempt = 4;
+  string operation = 5;
+  google.protobuf.Any progress = 6;
+  google.protobuf.Timestamp created = 7;
+  google.protobuf.Timestamp updated = 8;
+  string failure_code = 9;
+  google.protobuf.Timestamp next = 10;
+}
+message Tasks {
+  repeated Task tasks = 1;
+  uint64 next = 2;
+}
+message HistoryRequest {
+  string id = 1;
+  uint64 after = 2;
+  int32 limit = 3;
+}
+message Entry {
+  string state = 1;
+  uint32 attempt = 2;
+  google.protobuf.Timestamp at = 3;
+  string action = 4;
+}
+message History {
+  repeated Entry entries = 1;
+  uint64 next = 2;
+}

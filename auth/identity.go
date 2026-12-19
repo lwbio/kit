@@ -8,9 +8,10 @@ import (
 	"unicode/utf8"
 
 	v1 "github.com/lwbio/kit/auth/api/v1"
+	"github.com/lwbio/kit/auth/internal/identityctx"
 	"github.com/lwbio/kit/auth/provider"
 	"github.com/lwbio/kit/auth/session"
-	"github.com/lwbio/kit/pubsub"
+	"github.com/lwbio/kit/internal/actorheader"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -24,7 +25,7 @@ const (
 	ActorUser    ActorType = "user"
 	ActorService ActorType = "service"
 	ActorSystem  ActorType = "system"
-	ActorHeader            = pubsub.ActorHeader
+	ActorHeader            = actorheader.Name
 )
 
 // Actor is an audit snapshot, never an authorization credential.
@@ -102,7 +103,7 @@ func ParseActor(raw string) (Actor, bool) {
 	return a, true
 }
 
-type identityKey struct{}
+type identityKey = identityctx.Key
 type principal struct {
 	user    Identity
 	service Service
@@ -121,13 +122,27 @@ func ServiceFromContext(ctx context.Context) (Service, bool) {
 	return s, s.ID != ""
 }
 
-func ActorFromContext(ctx context.Context) (Actor, bool) {
-	p := current(ctx)
+// ExplicitActorFromContext returns an authenticated user, propagated actor or
+// task actor. It does not infer an actor from the calling service.
+func ExplicitActorFromContext(ctx context.Context) (Actor, bool) {
+	return current(ctx).explicitActor()
+}
+
+func (p principal) explicitActor() (Actor, bool) {
 	if p.actor.Valid() {
 		return p.actor, true
 	}
 	if p.user.UserID != "" {
 		return UserActor(p.user.UserID, WithActorName(p.user.DisplayName)), true
+	}
+	return Actor{}, false
+}
+
+// ActorFromContext falls back to the authenticated caller for service operations.
+func ActorFromContext(ctx context.Context) (Actor, bool) {
+	p := current(ctx)
+	if a, ok := p.explicitActor(); ok {
+		return a, true
 	}
 	if p.service.ID != "" {
 		return ServiceActor(p.service.ID), true
@@ -164,36 +179,4 @@ func (a *Auth) userActor(ctx context.Context, user Identity, app string) (Actor,
 		return Actor{}, provider.ErrInvalid
 	}
 	return actor, nil
-}
-
-func Publisher() pubsub.PublisherMiddleware {
-	return func(next pubsub.PublishHandler) pubsub.PublishHandler {
-		return func(ctx context.Context, req pubsub.Publication) error {
-			delete(req.Headers, ActorHeader)
-			if a, ok := ActorFromContext(ctx); ok {
-				if req.Headers == nil {
-					req.Headers = map[string]any{}
-				}
-				req.Headers[ActorHeader] = a.Encode()
-			}
-			return next(ctx, req)
-		}
-	}
-}
-
-func Subscriber() pubsub.Middleware {
-	return func(next pubsub.Handler) pubsub.Handler {
-		return func(ctx context.Context, m pubsub.Message) error {
-			var a Actor
-			if raw, present := m.Headers[ActorHeader]; present {
-				s, _ := raw.(string)
-				var ok bool
-				a, ok = ParseActor(s)
-				if !ok {
-					return v1.ErrorInvalidActor("invalid actor metadata")
-				}
-			}
-			return next(context.WithValue(ctx, identityKey{}, principal{actor: a}), m)
-		}
-	}
 }

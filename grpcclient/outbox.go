@@ -12,6 +12,7 @@ import (
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/transport"
 	"github.com/lwbio/kit/grpcclient/grpcclientpb"
+	"github.com/lwbio/kit/internal/actorheader"
 	"github.com/lwbio/kit/internal/requestid"
 	"github.com/lwbio/kit/outbox"
 	"google.golang.org/grpc"
@@ -83,9 +84,9 @@ func (c *Client) encodeMetadata(ctx context.Context, opts []AppendOption) (strin
 		}
 	}
 	if c.cfg.auth != nil {
-		md.Delete("x-actor")
+		md.Delete(actorheader.Name)
 		if actor := c.cfg.auth.ActorMetadata(ctx); actor != "" {
-			md.Set("x-actor", actor)
+			md.Set(actorheader.Name, actor)
 		}
 	}
 	// JSON encodes byte slices as base64, including non-UTF8 -bin values.

@@ -15,6 +15,7 @@ import (
 	"github.com/go-kratos/kratos/v3/registry"
 	"github.com/go-kratos/kratos/v3/transport"
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
+	"github.com/lwbio/kit/internal/actorheader"
 	"github.com/lwbio/kit/outbox"
 	"github.com/lwbio/kit/transaction"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
@@ -351,9 +352,9 @@ func (c *Client) authContext(ctx context.Context) context.Context {
 	md.Delete("authorization")
 	md.Delete("proxy-authorization")
 	md.Delete("cookie")
-	md.Delete("x-actor")
+	md.Delete(actorheader.Name)
 	if actor := c.cfg.auth.ActorMetadata(ctx); actor != "" {
-		md.Set("x-actor", actor)
+		md.Set(actorheader.Name, actor)
 	}
 	return metadata.NewOutgoingContext(ctx, md)
 }
