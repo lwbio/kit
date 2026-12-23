@@ -66,7 +66,7 @@ func (s *sqlStore) Append(ctx context.Context, msgs []Message, notify func()) er
 	}
 	// One statement makes a batch atomic even if a caller handles the error.
 	values := make([]string, len(msgs))
-	args := make([]any, 0, len(msgs)*8)
+	args := make([]any, 0, len(msgs)*9)
 	for i, m := range msgs {
 		h, err := json.Marshal(m.Headers)
 		if err != nil {
@@ -76,10 +76,18 @@ func (s *sqlStore) Append(ctx context.Context, msgs []Message, notify func()) er
 		if body == nil {
 			body = []byte{}
 		}
-		values[i] = "(?,?,?,?,?,?,?,?)"
+		values[i] = "(?,?,?,?,?,?,?,?," + s.now + ")"
 		args = append(args, m.ID, traceID, s.route.Transport, s.route.Destination, m.Topic, m.ContentType, string(h), body)
+		if !m.AvailableAt.IsZero() {
+			values[i] = "(?,?,?,?,?,?,?,?,?)"
+			if s.manager.Dialect() == transaction.PostgreSQL {
+				args = append(args, m.AvailableAt.UTC())
+			} else {
+				args = append(args, m.AvailableAt.UTC().Format("2006-01-02 15:04:05.000000"))
+			}
+		}
 	}
-	query := "INSERT INTO outbox_messages (message_id,trace_id,transport,destination,topic,content_type,headers,body) VALUES " + strings.Join(values, ",")
+	query := "INSERT INTO outbox_messages (message_id,trace_id,transport,destination,topic,content_type,headers,body,next_retry_at) VALUES " + strings.Join(values, ",")
 	if _, err := s.manager.ExecContext(ctx, s.bind(query), args...); err != nil {
 		var state interface{ SQLState() string }
 		var duplicate *driver.MySQLError
@@ -191,6 +199,10 @@ func (s *sqlStore) Requeue(ctx context.Context, id string) error {
 	query := s.bind("UPDATE outbox_messages SET status=0,failure_count=0,next_retry_at=" + s.now + ",updated_at=" + s.now + `,
  locked_by=NULL,lock_token=NULL,locked_until=NULL,last_error_code=NULL,last_error=NULL
  WHERE transport=? AND destination=? AND message_id=? AND status=3`)
-	res, err := s.db.ExecContext(ctx, query, s.route.Transport, s.route.Destination, id)
+	var exec transaction.Executor = s.db
+	if transaction.InTx(ctx) {
+		exec = s.manager
+	}
+	res, err := exec.ExecContext(ctx, query, s.route.Transport, s.route.Destination, id)
 	return sqlstore.OneRow(res, err, ErrNotFound)
 }

@@ -78,11 +78,13 @@ code uses the full method constants from the regular gRPC bindings.
 
 Initialize `tx` with a [transaction adapter](../transaction/README.md) and
 run `outbox.Migrate(ctx, tx)` before accepting commands.
+Both writer and relay must provide an OutboxPolicy that validates the full method against the current contract and rejects calls needing a user. See the inventory example.
 
 ```go
 client, err := grpcclient.New(
     grpcclient.WithDestinationName("inventory"),
     grpcclient.WithEndpoint("inventory.example.com:443"),
+    grpcclient.WithOutboxPolicy(inventoryPolicy{}),
     grpcclient.WithOutbox(tx),
 )
 if err != nil { return err }

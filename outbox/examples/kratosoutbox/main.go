@@ -89,7 +89,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer stockAPI.Stop(ctx)
-	stock, err := grpcclient.New(grpcclient.WithEndpoint(addr), grpcclient.WithInsecure(), grpcclient.WithDestinationName(id), grpcclient.WithOutbox(tx))
+	stock, err := grpcclient.New(grpcclient.WithEndpoint(addr), grpcclient.WithInsecure(), grpcclient.WithDestinationName(id), grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx))
 	if err != nil {
 		return err
 	}

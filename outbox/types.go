@@ -21,6 +21,8 @@ type Readiness interface{ Ready() bool }
 
 // Message identifies one delivery task. An empty ID is assigned a UUID on append.
 type Message struct {
+	// AvailableAt schedules initial delivery. Zero means immediately.
+	AvailableAt            time.Time
 	ID, Topic, ContentType string
 	Headers                map[string]string
 	Body                   []byte

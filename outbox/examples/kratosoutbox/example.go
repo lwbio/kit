@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"log/slog"
 
@@ -22,6 +23,15 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"gorm.io/gorm"
 )
+
+type inventoryPolicy struct{}
+
+func (inventoryPolicy) ValidateMethod(method string) error {
+	if method != pb.InventoryService_ReserveStock_FullMethodName {
+		return errors.New("unsupported outbox method")
+	}
+	return nil
+}
 
 type Data struct {
 	*gormtx.Manager
@@ -171,7 +181,7 @@ func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr 
 		return err
 	}
 	var before []middleware.Middleware
-	options := []grpcclient.Option{grpcclient.WithEndpoint(inventoryAddr), grpcclient.WithOutbox(tx)}
+	options := []grpcclient.Option{grpcclient.WithEndpoint(inventoryAddr), grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx)}
 	if security == nil {
 		options = append(options, grpcclient.WithInsecure())
 	} else {

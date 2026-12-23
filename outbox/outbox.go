@@ -182,6 +182,9 @@ func (o *Outbox) Requeue(ctx context.Context, id string) error {
 	if err := store.Requeue(ctx, id); err != nil {
 		return err
 	}
+	if transaction.InTx(ctx) {
+		return transaction.AfterCommit(ctx, o.notify)
+	}
 	o.notify()
 	return nil
 }

@@ -39,6 +39,7 @@ type AuthProvider interface {
 }
 
 type config struct {
+	policy                             OutboxPolicy
 	auth                               AuthProvider
 	serviceName, endpoint, destination string
 	discovery                          registry.Discovery
@@ -211,6 +212,9 @@ func New(opts ...Option) (*Client, error) {
 	}
 	c := &Client{cfg: cfg, conn: cfg.conn}
 	if cfg.database != nil {
+		if cfg.policy == nil {
+			return nil, errMissingPolicy
+		}
 		destination := cfg.destination
 		if destination == "" {
 			destination = cfg.serviceName
@@ -350,6 +354,7 @@ func (c *Client) authContext(ctx context.Context) context.Context {
 		md = metadata.MD{}
 	}
 	md.Delete("authorization")
+	md.Delete("x-user-authorization")
 	md.Delete("proxy-authorization")
 	md.Delete("cookie")
 	md.Delete(actorheader.Name)

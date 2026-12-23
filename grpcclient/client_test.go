@@ -32,6 +32,15 @@ import (
 	"gorm.io/gorm"
 )
 
+type inventoryPolicy struct{}
+
+func (inventoryPolicy) ValidateMethod(method string) error {
+	if method != pb.InventoryService_ReserveStock_FullMethodName {
+		return errors.New("unsupported outbox method")
+	}
+	return nil
+}
+
 type inventory struct {
 	pb.UnimplementedInventoryServiceServer
 	tx      *gormtx.Manager
@@ -112,7 +121,7 @@ func TestTransactionalRPC(t *testing.T) {
 	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{42}, SpanID: trace.SpanID{1}, TraceFlags: trace.FlagsSampled})
 	ctx = trace.ContextWithSpanContext(ctx, sc)
 	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "secret", "x-tenant", "original", "data-bin", "\xff\x00"))
-	writer, err := grpcclient.New(grpcclient.WithDestinationName(id), grpcclient.WithOutbox(tx, outbox.WithWriteOnly()), grpcclient.WithForwardMetadata("x-tenant", "data-bin"))
+	writer, err := grpcclient.New(grpcclient.WithDestinationName(id), grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx, outbox.WithWriteOnly()), grpcclient.WithForwardMetadata("x-tenant", "data-bin"))
 	check(err)
 	defer writer.Stop(ctx)
 	generated := pb.NewInventoryServiceOutboxClient(writer)
@@ -151,7 +160,7 @@ func TestTransactionalRPC(t *testing.T) {
 			}
 			return grpcclient.DeliveryDefault
 		}),
-		grpcclient.WithOutbox(tx, outbox.WithRelayOnly(), outbox.WithFallbackInterval(50*time.Millisecond),
+		grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx, outbox.WithRelayOnly(), outbox.WithFallbackInterval(50*time.Millisecond),
 			outbox.WithRetry(outbox.RetryConfig{MaxFailures: 3, InitialInterval: 100 * time.Millisecond, MaxInterval: time.Second, Multiplier: 2})))
 	check(err)
 	check(client.Start(ctx))

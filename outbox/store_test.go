@@ -114,3 +114,43 @@ func testSQLStore(t *testing.T, driver, dsn string, dialect transaction.Dialect)
 	check(requeue.Requeue(ctx, messages[1].ID))
 	check(complete(claim(1)[0], OutcomeDelivered))
 }
+
+func TestScheduledDelivery(t *testing.T) {
+	dsn := os.Getenv("PUBSUB_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("requires MySQL")
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := sqltx.New(db, transaction.MySQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err = Migrate(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	box, err := New(tx, Route{"test", uuid.NewString()}, nil, WithWriteOnly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := Message{ID: uuid.NewString(), Topic: "test", AvailableAt: time.Now().Add(time.Hour)}
+	if err = tx.ExecTx(ctx, func(c context.Context) error { return box.Append(c, msg) }); err != nil {
+		t.Fatal(err)
+	}
+	records, err := box.List(ctx, 0, 10)
+	if err != nil || len(records) != 1 {
+		t.Fatal(records, err)
+	}
+	rec, err := box.Get(ctx, msg.ID)
+	if err != nil || rec.Status != StatusPending || rec.NextRetryAt.Before(time.Now().Add(59*time.Minute)) {
+		t.Fatal(rec, err)
+	}
+	result, err := box.store.Claim(ctx, ClaimRequest{"test", 10, time.Minute})
+	if err != nil || len(result.Records) != 0 {
+		t.Fatal(result, err)
+	}
+}

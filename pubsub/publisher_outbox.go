@@ -114,3 +114,16 @@ func (p *Publisher) Requeue(ctx context.Context, id string) error {
 	}
 	return p.box.Requeue(ctx, id)
 }
+
+// PublicationTasks exposes route-scoped metadata and dead-letter recovery only.
+type PublicationTasks interface {
+	outbox.Inspector
+	Requeue(context.Context, string) error
+}
+
+func (p *Publisher) Tasks() PublicationTasks {
+	if p == nil || p.box == nil {
+		return nil
+	}
+	return p.box
+}

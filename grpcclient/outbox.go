@@ -34,7 +34,7 @@ var keyPattern = regexp.MustCompile("^[a-z0-9_.-]+$")
 
 func checkKey(k string) error {
 	switch k {
-	case "authorization", "proxy-authorization", "cookie", "traceparent", "tracestate", "baggage", "content-type", "user-agent", "te":
+	case "x-user-authorization", "authorization", "proxy-authorization", "cookie", "traceparent", "tracestate", "baggage", "content-type", "user-agent", "te":
 		return fmt.Errorf("grpcclient: reserved metadata %q", k)
 	}
 	if !keyPattern.MatchString(k) || strings.HasPrefix(k, "grpc-") {
@@ -182,6 +182,9 @@ func (c *Client) Append(ctx context.Context, method string, req proto.Message, o
 	if c.cfg.outbox.RelayOnly {
 		return "", outbox.ErrWriteDisabled
 	}
+	if err := c.validateOutbox(method); err != nil {
+		return "", err
+	}
 	cloned, id, err := prepareRequest(method, req)
 	if err != nil {
 		return id, err
@@ -217,6 +220,19 @@ func (d delivery) Deliver(ctx context.Context, msg outbox.Message) error {
 	c := d.client
 	if _, _, err := methodNames(msg.Topic); err != nil {
 		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "INVALID_METHOD", Err: err}
+	}
+	if err := c.validateOutbox(msg.Topic); err != nil {
+		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "OUTBOX_POLICY_DENIED", Err: err}
+	}
+	service, method, _ := methodNames(msg.Topic)
+	desc, lookupErr := protoregistry.GlobalFiles.FindDescriptorByName(service)
+	svc, ok := desc.(protoreflect.ServiceDescriptor)
+	if lookupErr != nil || !ok || svc.Methods().ByName(method) == nil {
+		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorInfrastructure, Code: "MISSING_DESCRIPTOR", Err: fmt.Errorf("grpcclient: link descriptor for %s", msg.Topic)}
+	}
+	field, policyErr := grpcclientpb.OutboxMethod(svc.Methods().ByName(method))
+	if policyErr != nil || field == nil {
+		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "OUTBOX_DISABLED", Err: errors.New("grpcclient: method no longer supports outbox")}
 	}
 	md, err := decodeMetadata(msg.Headers["grpc-metadata"])
 	if err != nil {
