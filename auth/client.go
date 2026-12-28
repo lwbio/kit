@@ -3,14 +3,9 @@ package auth
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/url"
 	"strings"
-	"sync"
-	"time"
 
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
+	"github.com/lwbio/kit/internal/rpcidentity"
 	"google.golang.org/grpc/credentials"
 )
 
@@ -18,88 +13,93 @@ type ServiceTokenSource interface {
 	Token(context.Context, string) (string, error)
 }
 
-// ClientCredentials caches short-lived OAuth2 client credentials per resource.
-// Configure one instance per calling application before sharing it.
-type ClientCredentials struct {
-	TokenURL, ClientID, ClientSecret string
-	// Resources maps service discovery names to OAuth resource URIs.
-	// When set, only explicitly mapped destinations may request tokens.
-	Resources map[string]string
-	cache     sync.Map
+// Delegator issues a target-scoped user credential for a synchronous RPC.
+type Delegator interface {
+	Delegate(ctx context.Context, service, subjectToken, machineToken string) (string, error)
 }
 
-type tokenEntry struct {
-	mu    sync.Mutex
-	token *oauth2.Token
-	retry time.Time
+type ClientAuth struct {
+	outbound  ServiceTokenSource
+	delegator Delegator
 }
 
-func (s *ClientCredentials) Token(ctx context.Context, service string) (string, error) {
-	endpoint, err := url.Parse(s.TokenURL)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || s.ClientID == "" || s.ClientSecret == "" || service == "" {
-		return "", errors.New("auth: invalid service token configuration")
-	}
-	audience := service
-	if s.Resources != nil {
-		audience = s.Resources[service]
-		resource, err := url.Parse(audience)
-		if err != nil || !resource.IsAbs() || resource.User != nil || strings.ContainsAny(audience, "# \t\r\n") {
-			return "", errors.New("auth: missing or invalid service resource URI")
+type ClientOption func(*ClientAuth)
+
+func WithDelegator(d Delegator) ClientOption {
+	return func(c *ClientAuth) {
+		if d == nil || c.delegator != nil {
+			panic("auth: invalid delegator")
 		}
+		c.delegator = d
 	}
-	v, _ := s.cache.LoadOrStore(audience, &tokenEntry{})
-	entry := v.(*tokenEntry)
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return "", err
+}
+
+// Client binds the outgoing machine credential source to grpcclient.WithAuth.
+func Client(source ServiceTokenSource, opts ...ClientOption) *ClientAuth {
+	if source == nil {
+		panic("auth: missing token source")
 	}
-	if entry.token.Valid() {
-		return entry.token.AccessToken, nil
+	c := &ClientAuth{outbound: source}
+	for _, o := range opts {
+		o(c)
 	}
-	if time.Now().Before(entry.retry) {
-		return "", errors.New("auth: service token temporarily unavailable")
-	}
-	cfg := clientcredentials.Config{TokenURL: s.TokenURL, ClientID: s.ClientID, ClientSecret: s.ClientSecret,
-		EndpointParams: url.Values{"resource": {audience}}, AuthStyle: oauth2.AuthStyleInHeader}
-	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	token, err := cfg.Token(context.WithValue(ctx, oauth2.HTTPClient, client))
-	if err != nil || !token.Valid() || token.Expiry.IsZero() || !strings.EqualFold(token.Type(), "Bearer") {
-		if ctx.Err() == nil {
-			entry.retry = time.Now().Add(time.Second)
-		}
-		return "", errors.New("auth: could not obtain a valid service token")
-	}
-	entry.token = token
-	return token.AccessToken, nil
+	return c
 }
 
 type serviceCredentials struct {
-	a        *Auth
+	a        *ClientAuth
 	audience string
 }
 
 func (c serviceCredentials) RequireTransportSecurity() bool { return true }
 func (c serviceCredentials) GetRequestMetadata(ctx context.Context, _ ...string) (map[string]string, error) {
-	if c.a.ctx.Err() != nil {
-		return nil, errors.New("auth: closed")
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	token, err := c.a.outbound.Token(ctx, c.audience)
 	if err != nil || token == "" || strings.ContainsAny(token, " \t\n\r") {
 		return nil, errors.New("auth: service credentials unavailable")
 	}
-	return map[string]string{"authorization": "Bearer " + token}, nil
+	h := map[string]string{"authorization": "Bearer " + token}
+	if err := c.attachUser(ctx, token, h); err != nil {
+		return nil, err
+	}
+	return h, nil
 }
 
 // Credentials acquires a fresh service credential when the RPC is sent.
-func (a *Auth) Credentials(audience string) (credentials.PerRPCCredentials, error) {
+func (a *ClientAuth) Credentials(audience string) (credentials.PerRPCCredentials, error) {
 	if a == nil || a.outbound == nil || strings.TrimSpace(audience) == "" {
 		return nil, errors.New("auth: outbound token source and service audience required")
 	}
 	return serviceCredentials{a, audience}, nil
 }
 
-func (a *Auth) ActorMetadata(ctx context.Context) string {
+func (a *ClientAuth) ActorMetadata(ctx context.Context) string {
 	actor, _ := ActorFromContext(ctx)
 	return actor.Encode()
+}
+
+func (c serviceCredentials) attachUser(ctx context.Context, machine string, h map[string]string) error {
+	info, ok := credentials.RequestInfoFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	method, known := rpcidentity.Lookup(info.Method)
+	if !known {
+		return unauthorized()
+	}
+	if !method.RequireUser {
+		return nil
+	}
+	p := current(ctx)
+	if c.a.delegator == nil || p.user.UserID == "" || p.raw == "" {
+		return unauthorized()
+	}
+	t, err := c.a.delegator.Delegate(ctx, c.audience, p.raw, machine)
+	if err != nil || t == "" || strings.ContainsAny(t, " \t\r\n") {
+		return authFailure()
+	}
+	h[rpcidentity.Header] = "Bearer " + t
+	return nil
 }

@@ -2,117 +2,57 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
-	v1 "github.com/lwbio/kit/auth/api/v1"
+	"github.com/lwbio/kit/auth/identity"
 	"github.com/lwbio/kit/auth/internal/identityctx"
 	"github.com/lwbio/kit/auth/provider"
-	"github.com/lwbio/kit/auth/session"
-	"github.com/lwbio/kit/internal/actorheader"
-	"google.golang.org/protobuf/proto"
 )
 
-type Identity = provider.Identity
-type Principal = provider.Principal
-type IdentityMapper = provider.IdentityMapper
-type Service struct{ ID string }
-type ActorType string
+type Identity = identity.Identity
+type Principal = identity.Principal
+type Service = identity.Service
+type IdentityMapper = identity.IdentityMapper
+type Subject = identity.Subject
+
+type Kind uint8
 
 const (
-	ActorUser    ActorType = "user"
-	ActorService ActorType = "service"
-	ActorSystem  ActorType = "system"
-	ActorHeader            = actorheader.Name
+	KindUnknown Kind = iota
+	KindAnonymous
+	KindUser
+	KindService
+	KindDelegated
 )
 
-// Actor is an audit snapshot, never an authorization credential.
-type Actor struct {
-	Type                      ActorType
-	ID, Name, TenantID, AppID string
+type Authentication struct {
+	Kind    Kind
+	User    Identity
+	Service Service
+	Actor   Actor
 }
 
-type ActorMapper interface {
-	MapActor(context.Context, Identity) (Actor, error)
-}
-
-type ActorOption func(*Actor)
-
-func WithActorName(v string) ActorOption     { return func(a *Actor) { a.Name = v } }
-func WithActorAppID(v string) ActorOption    { return func(a *Actor) { a.AppID = v } }
-func WithActorTenantID(v string) ActorOption { return func(a *Actor) { a.TenantID = v } }
-func actorOf(kind ActorType, id string, opts []ActorOption) Actor {
-	var a Actor
-	for _, o := range opts {
-		o(&a)
+// AuthenticationFromContext returns a copy of the verified request identity.
+// A standalone audit actor never establishes an authentication result.
+func AuthenticationFromContext(ctx context.Context) (Authentication, bool) {
+	p := current(ctx)
+	if p.kind == KindUnknown {
+		return Authentication{}, false
 	}
-	a.Type = kind
-	a.ID = id
-	return a
-}
-
-func UserActor(id string, opts ...ActorOption) Actor    { return actorOf(ActorUser, id, opts) }
-func ServiceActor(id string, opts ...ActorOption) Actor { return actorOf(ActorService, id, opts) }
-func SystemActor(id string, opts ...ActorOption) Actor  { return actorOf(ActorSystem, id, opts) }
-func (a Actor) Valid() bool {
-	if a.Type != ActorUser && a.Type != ActorService && a.Type != ActorSystem || a.ID == "" || strings.TrimSpace(a.ID) != a.ID {
-		return false
-	}
-	for _, s := range []string{a.ID, a.Name, a.TenantID, a.AppID} {
-		if len(s) > 512 || !utf8.ValidString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// String is for logs only.
-func (a Actor) String() string {
-	if !a.Valid() {
-		return ""
-	}
-	return string(a.Type) + ":" + a.ID
-}
-
-func (a Actor) Encode() string {
-	if !a.Valid() {
-		return ""
-	}
-	data, err := proto.Marshal(&v1.Actor{Type: string(a.Type), Id: a.ID, Name: a.Name, TenantId: a.TenantID, AppId: a.AppID})
-	if err != nil {
-		return ""
-	}
-	return base64.RawURLEncoding.EncodeToString(data)
-}
-
-func ParseActor(raw string) (Actor, bool) {
-	if len(raw) == 0 || len(raw) > 3072 {
-		return Actor{}, false
-	}
-	data, err := base64.RawURLEncoding.Strict().DecodeString(raw)
-	var msg v1.Actor
-	if err != nil || proto.Unmarshal(data, &msg) != nil {
-		return Actor{}, false
-	}
-	a := Actor{ActorType(msg.Type), msg.Id, msg.Name, msg.TenantId, msg.AppId}
-	if !a.Valid() {
-		return Actor{}, false
-	}
-	return a, true
+	actor, _ := ActorFromContext(ctx)
+	return Authentication{p.kind, p.user, p.service, actor}, true
 }
 
 type identityKey = identityctx.Key
 type principal struct {
+	kind    Kind
+	raw     string
 	user    Identity
 	service Service
 	actor   Actor
-	session *session.Record
 }
 
 func current(ctx context.Context) principal { p, _ := ctx.Value(identityKey{}).(principal); return p }
-func FromContext(ctx context.Context) (Identity, bool) {
+func UserFromContext(ctx context.Context) (Identity, bool) {
 	u := current(ctx).user
 	return u, u.UserID != ""
 }
@@ -160,7 +100,7 @@ func WithActor(ctx context.Context, actor Actor) context.Context {
 	return context.WithValue(ctx, identityKey{}, p)
 }
 
-func (a *Auth) userActor(ctx context.Context, user Identity, app string) (Actor, error) {
+func (a *server) userActor(ctx context.Context, user Identity, app string) (Actor, error) {
 	actor := UserActor(user.UserID, WithActorName(user.DisplayName), WithActorAppID(app))
 	if a.actorMapper != nil {
 		mapped, err := a.actorMapper.MapActor(ctx, user)

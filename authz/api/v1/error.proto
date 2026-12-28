@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package kit.authz.v1;
+
+import "errors/errors.proto";
+
+option go_package = "github.com/lwbio/kit/authz/api/v1;authzv1";
+
+enum ErrorReason {
+  AUTHZ_UNSPECIFIED = 0 [(errors.code) = 500];
+  PERMISSION_DENIED = 2 [(errors.code) = 403];
+  POLICY_UNAVAILABLE = 11 [(errors.code) = 503];
+  MISSING_POLICY = 13 [(errors.code) = 403];
+}

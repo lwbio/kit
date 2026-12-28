@@ -3,7 +3,6 @@ package casdoor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/lwbio/kit/auth/provider"
 	"github.com/lwbio/kit/auth/provider/oidc"
+	"github.com/lwbio/kit/internal/casdoorapi"
 )
 
 type Provider struct {
@@ -72,26 +72,7 @@ type api struct{ endpoint, id, secret string }
 var client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func (a api) call(ctx context.Context, method, path string, q url.Values, body io.Reader, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, a.endpoint+path+"?"+q.Encode(), body)
-	if err != nil {
-		return provider.ErrUnavailable
-	}
-	req.SetBasicAuth(a.id, a.secret)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return provider.ErrUnavailable
-	}
-	defer resp.Body.Close()
-	const maxBytes = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-	var result struct {
-		Status string
-		Data   json.RawMessage
-	}
-	if err != nil || resp.StatusCode != http.StatusOK || len(data) > maxBytes || json.Unmarshal(data, &result) != nil || result.Status != "ok" || json.Unmarshal(result.Data, out) != nil {
+	if err := casdoorapi.Call(ctx, client, a.endpoint, a.id, a.secret, method, path, q, body, out); err != nil {
 		return provider.ErrUnavailable
 	}
 	return nil

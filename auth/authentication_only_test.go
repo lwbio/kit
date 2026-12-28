@@ -1,7 +1,6 @@
 package auth_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/lwbio/kit/auth"
@@ -12,19 +11,8 @@ import (
 )
 
 func TestAuthenticationOnly(t *testing.T) {
-	custom := auth.WithServiceTokenVerifier(customVerifier{})
-	only := auth.WithServiceAuthenticationOnly()
-	for _, options := range [][]auth.Option{{custom}, {only}, {custom, only, auth.WithEnforce(auth.AuthorizerFunc(func(context.Context, string, string, string) (bool, error) { return true, nil }))}} {
-		if a, err := auth.New(t.Context(), options...); err == nil {
-			a.Close()
-			t.Fatal("invalid options accepted")
-		}
-	}
-	a, err := auth.New(t.Context(), custom, only)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(a.Close)
+	custom := auth.WithService(customVerifier{})
+	a := auth.Server(custom)
 	g := probeGRPC(t, a)
 	ctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer caller")
 	if _, err := g.UnaryCall(ctx, &pb.SimpleRequest{}); err != nil {
@@ -39,5 +27,18 @@ func TestAuthenticationOnly(t *testing.T) {
 	}
 	if _, err := g.UnaryCall(t.Context(), &pb.SimpleRequest{}); status.Code(err) != codes.Unauthenticated {
 		t.Fatal(err)
+	}
+}
+
+func TestInvalidServerRoles(t *testing.T) {
+	for _, opts := range [][]auth.Option{nil, {auth.WithService(customVerifier{}), auth.WithService(customVerifier{})}} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("accepted invalid role configuration")
+				}
+			}()
+			auth.Server(opts...)
+		}()
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/go-kratos/kratos/v3/transport"
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	"github.com/lwbio/kit/internal/actorheader"
+	"github.com/lwbio/kit/internal/rpcidentity"
 	"github.com/lwbio/kit/outbox"
 	"github.com/lwbio/kit/transaction"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
@@ -38,7 +39,27 @@ type AuthProvider interface {
 	ActorMetadata(context.Context) string
 }
 
+// TaskAuthorizer binds a task reference to one service, method and canonical payload.
+// Register validates the initiating user. Authorize rechecks the grant and
+// returns a context with fresh credentials for a single delivery attempt.
+type TaskAuthorizer interface {
+	Register(context.Context, string, string, [32]byte) error
+	Authorize(context.Context, string, string, [32]byte) (context.Context, error)
+}
+
+// WithTaskAuthorizer enables deferred user requests on explicitly enabled methods.
+func WithTaskAuthorizer(a TaskAuthorizer) Option {
+	return func(c *config) error {
+		if a == nil || c.tasks != nil {
+			return errors.New("grpcclient: expected one task authorizer")
+		}
+		c.tasks = a
+		return nil
+	}
+}
+
 type config struct {
+	tasks                              TaskAuthorizer
 	policy                             OutboxPolicy
 	auth                               AuthProvider
 	serviceName, endpoint, destination string
@@ -354,7 +375,7 @@ func (c *Client) authContext(ctx context.Context) context.Context {
 		md = metadata.MD{}
 	}
 	md.Delete("authorization")
-	md.Delete("x-user-authorization")
+	md.Delete(rpcidentity.Header)
 	md.Delete("proxy-authorization")
 	md.Delete("cookie")
 	md.Delete(actorheader.Name)

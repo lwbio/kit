@@ -17,6 +17,9 @@ import (
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	"github.com/lwbio/kit/auth"
 	demo "github.com/lwbio/kit/auth/examples/casdoor/api"
+	"github.com/lwbio/kit/auth/jwt"
+	"github.com/lwbio/kit/authz"
+	"github.com/lwbio/kit/authz/casbin"
 )
 
 const (
@@ -98,25 +101,27 @@ func runInventory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	security, err := auth.New(ctx,
-		auth.WithService(auth.ServiceConfig{
-			JWTConfig:    auth.JWTConfig{Issuer: issuer, Audience: audience, JWKSURL: issuer + "/.well-known/jwks"},
-			Principals:   map[string]string{"admin/demo-web": "storefront"},
-			MachineClaim: "type", MachineValue: "application",
-		}),
-		auth.WithPolicySource(func(context.Context) (auth.PolicySnapshot, error) {
-			return auth.PolicySnapshot{Rules: []auth.Rule{{
-				Subject: "service:storefront", Object: demo.Inventory_Lookup_FullMethodName, Action: "invoke",
-			}}}, nil
-		}),
-	)
+	verifier, err := jwt.NewServiceVerifier(jwt.ServiceConfig{
+		JWTConfig:    jwt.JWTConfig{Issuer: issuer, Audience: audience, JWKSURL: issuer + "/.well-known/jwks"},
+		Principals:   map[string]string{"admin/demo-web": "storefront"},
+		MachineClaim: "type", MachineValue: "application",
+	})
 	if err != nil {
 		return err
 	}
-	defer security.Close()
+	engine, err := casbin.NewService(ctx, func(context.Context) (casbin.PolicySnapshot, error) {
+		return casbin.PolicySnapshot{Rules: []casbin.Rule{{
+			Subject: "service:storefront", Object: demo.Inventory_Lookup_FullMethodName, Action: "invoke",
+		}}}, nil
+	})
+	if err != nil {
+		return err
+	}
+	defer engine.Close()
+	policy := authz.NewPolicy(authz.WithServices("example.auth.v1.Inventory"), authz.WithServiceEnforcer(engine))
 	s := kgrpc.NewServer(kgrpc.Address(inventoryAddr),
 		kgrpc.TLSConfig(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}),
-		kgrpc.Middleware(security.Service()))
+		kgrpc.Middleware(auth.Server(auth.WithService(verifier)), authz.Server(policy)))
 	demo.RegisterInventoryServer(s, inventory{})
 	return kratos.New(kratos.Context(ctx), kratos.Name("inventory"), kratos.Server(s)).Run()
 }

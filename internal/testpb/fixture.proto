@@ -3,7 +3,7 @@ syntax = "proto3";
 package kit.testing.v1;
 
 import "aip/aip.proto";
-import "auth/options.proto";
+import "authz/options.proto";
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
@@ -295,6 +295,14 @@ message CreateOrderRequest {
 
 service OrderService {
   rpc CreateOrder(CreateOrderRequest) returns (google.protobuf.Empty) {
-    option (kit.auth.v1.permission) = { permissions: "order.create" };
+    option (kit.authz.v1.permission) = { permissions: "order.create" };
+  }
+}
+
+// Separate from the BFF to exercise the service ACL and delegated user checks.
+service DelegatedService {
+  rpc Refund(google.protobuf.Empty) returns (google.protobuf.Empty) {
+    option (kit.authz.v1.require_user) = true;
+    option (kit.authz.v1.permission) = {permissions: "order.refund"};
   }
 }

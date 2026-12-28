@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package kit.auth.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/lwbio/kit/auth/api/v1;authv1";
+
+service SessionService {
+  rpc Me(MeRequest) returns (MeReply) {
+    option (google.api.http) = {get: "/auth/me"};
+  }
+  rpc Logout(LogoutRequest) returns (LogoutReply) {
+    option (google.api.http) = {
+      post: "/auth/logout"
+      body: "*"
+    };
+  }
+  rpc LogoutAll(LogoutAllRequest) returns (LogoutAllReply) {
+    option (google.api.http) = {
+      post: "/auth/logout-all"
+      body: "*"
+    };
+  }
+}
+
+message MeRequest {}
+message MeReply {
+  string user_id = 1;
+  string username = 2;
+  string display_name = 3;
+  string avatar = 4;
+}
+message LogoutRequest {
+  bool single_logout = 1;
+}
+message LogoutReply {
+  string redirect_url = 1;
+  bool single_logout_pending = 2;
+}
+message LogoutAllRequest {
+  bool single_logout = 1;
+}
+message LogoutAllReply {
+  string redirect_url = 1;
+  bool single_logout_pending = 2;
+}

@@ -9,7 +9,7 @@ package testpb
 import (
 	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	_ "github.com/lwbio/kit/aip/aippb"
-	_ "github.com/lwbio/kit/auth/authpb"
+	_ "github.com/lwbio/kit/authz/authzpb"
 	_ "github.com/lwbio/kit/grpcclient/grpcclientpb"
 	_ "github.com/lwbio/kit/pubsub/pubsubpb"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
@@ -995,7 +995,7 @@ var File_internal_testpb_fixture_proto protoreflect.FileDescriptor
 
 const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\n" +
-	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\raip/aip.proto\x1a\x12auth/options.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\"\xd5\x03\n" +
+	"\x1dinternal/testpb/fixture.proto\x12\x0ekit.testing.v1\x1a\raip/aip.proto\x1a\x13authz/options.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18grpcclient/options.proto\x1a\x13pubsub/pubsub.proto\"\xd5\x03\n" +
 	"\x04Item\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\bR\x04name\x12!\n" +
 	"\x05title\x18\x02 \x01(\tB\v\xe2A\x01\x01\xbaH\x04r\x02\x18\x14R\x05title\x12&\n" +
@@ -1112,8 +1112,11 @@ const file_internal_testpb_fixture_proto_rawDesc = "" +
 	"\x10InventoryService\x12Q\n" +
 	"\fReserveStock\x12#.kit.testing.v1.ReserveStockRequest\x1a\x16.google.protobuf.Empty\"\x04\x88\xb2\x19\x012m\n" +
 	"\fOrderService\x12]\n" +
-	"\vCreateOrder\x12\".kit.testing.v1.CreateOrderRequest\x1a\x16.google.protobuf.Empty\"\x12\xda\xf3\x18\x0e\n" +
-	"\forder.createBv\xeaAF\n" +
+	"\vCreateOrder\x12\".kit.testing.v1.CreateOrderRequest\x1a\x16.google.protobuf.Empty\"\x12\xda\xf0\x19\x0e\n" +
+	"\forder.create2d\n" +
+	"\x10DelegatedService\x12P\n" +
+	"\x06Refund\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x16\xda\xf0\x19\x0e\n" +
+	"\forder.refund\xe0\xf0\x19\x01Bv\xeaAF\n" +
 	"\x1dtesting.kit.lwbio.com/Project\x12\x12projects/{project}*\bprojects2\aprojectZ+github.com/lwbio/kit/internal/testpb;testpbb\x06proto3"
 
 var (
@@ -1172,17 +1175,19 @@ var file_internal_testpb_fixture_proto_depIdxs = []int32{
 	9,  // 18: kit.testing.v1.ItemService.SyncItems:input_type -> kit.testing.v1.SyncItemsRequest
 	12, // 19: kit.testing.v1.InventoryService.ReserveStock:input_type -> kit.testing.v1.ReserveStockRequest
 	14, // 20: kit.testing.v1.OrderService.CreateOrder:input_type -> kit.testing.v1.CreateOrderRequest
-	2,  // 21: kit.testing.v1.ItemService.CreateItem:output_type -> kit.testing.v1.Item
-	2,  // 22: kit.testing.v1.ItemService.UpdateItem:output_type -> kit.testing.v1.Item
-	17, // 23: kit.testing.v1.ItemService.DeleteItem:output_type -> google.protobuf.Empty
-	2,  // 24: kit.testing.v1.ItemService.GetItem:output_type -> kit.testing.v1.Item
-	2,  // 25: kit.testing.v1.ItemService.ListItems:output_type -> kit.testing.v1.Item
-	2,  // 26: kit.testing.v1.ItemService.WatchItems:output_type -> kit.testing.v1.Item
-	2,  // 27: kit.testing.v1.ItemService.SyncItems:output_type -> kit.testing.v1.Item
-	17, // 28: kit.testing.v1.InventoryService.ReserveStock:output_type -> google.protobuf.Empty
-	17, // 29: kit.testing.v1.OrderService.CreateOrder:output_type -> google.protobuf.Empty
-	21, // [21:30] is the sub-list for method output_type
-	12, // [12:21] is the sub-list for method input_type
+	17, // 21: kit.testing.v1.DelegatedService.Refund:input_type -> google.protobuf.Empty
+	2,  // 22: kit.testing.v1.ItemService.CreateItem:output_type -> kit.testing.v1.Item
+	2,  // 23: kit.testing.v1.ItemService.UpdateItem:output_type -> kit.testing.v1.Item
+	17, // 24: kit.testing.v1.ItemService.DeleteItem:output_type -> google.protobuf.Empty
+	2,  // 25: kit.testing.v1.ItemService.GetItem:output_type -> kit.testing.v1.Item
+	2,  // 26: kit.testing.v1.ItemService.ListItems:output_type -> kit.testing.v1.Item
+	2,  // 27: kit.testing.v1.ItemService.WatchItems:output_type -> kit.testing.v1.Item
+	2,  // 28: kit.testing.v1.ItemService.SyncItems:output_type -> kit.testing.v1.Item
+	17, // 29: kit.testing.v1.InventoryService.ReserveStock:output_type -> google.protobuf.Empty
+	17, // 30: kit.testing.v1.OrderService.CreateOrder:output_type -> google.protobuf.Empty
+	17, // 31: kit.testing.v1.DelegatedService.Refund:output_type -> google.protobuf.Empty
+	22, // [22:32] is the sub-list for method output_type
+	12, // [12:22] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name
@@ -1201,7 +1206,7 @@ func file_internal_testpb_fixture_proto_init() {
 			NumEnums:      2,
 			NumMessages:   13,
 			NumExtensions: 0,
-			NumServices:   3,
+			NumServices:   4,
 		},
 		GoTypes:           file_internal_testpb_fixture_proto_goTypes,
 		DependencyIndexes: file_internal_testpb_fixture_proto_depIdxs,

@@ -3,35 +3,20 @@ package provider
 
 import (
 	"context"
-	"errors"
+
+	"github.com/lwbio/kit/auth/identity"
 )
 
-var ErrInvalid = errors.New("provider: invalid credential")
-var ErrUnavailable = errors.New("provider: unavailable")
+var ErrInvalid = identity.ErrInvalid
+var ErrUnavailable = identity.ErrUnavailable
 
-type Subject struct{ Issuer, ID, Organization string }
-type Principal struct {
-	Issuer, Subject, SessionID, Organization string
-	Claims                                   map[string]any
-}
+type Subject = identity.Subject
+type Principal = identity.Principal
+type Identity = identity.Identity
+type IdentityMapper = identity.IdentityMapper
 
-func (p Principal) Key() Subject {
-	return Subject{Issuer: p.Issuer, ID: p.Subject, Organization: p.Organization}
-}
-
-type Identity struct{ UserID, Username, DisplayName, Avatar string }
-type IdentityMapper func(context.Context, Principal) (Identity, error)
-
-func DefaultIdentity(_ context.Context, p Principal) (Identity, error) {
-	field := func(keys ...string) string {
-		for _, k := range keys {
-			if s, _ := p.Claims[k].(string); s != "" {
-				return s
-			}
-		}
-		return ""
-	}
-	return Identity{UserID: p.Subject, Username: field("preferred_username", "name"), DisplayName: field("displayName", "name"), Avatar: field("picture", "avatar")}, nil
+func DefaultIdentity(ctx context.Context, p Principal) (Identity, error) {
+	return identity.DefaultIdentity(ctx, p)
 }
 
 type AuthorizationRequest struct {
@@ -41,25 +26,23 @@ type AuthorizationRequest struct {
 
 type AuthenticationRequest struct{ RedirectURI, Code, Nonce, CodeVerifier string }
 type Authenticator interface {
-	// Issuer and ClientID isolate session stores even when several apps share Redis.
+	// Issuer and ClientID isolate login state even when several apps share Redis.
 	Issuer() string
 	ClientID() string
 	Authorize(context.Context, AuthorizationRequest) (string, error)
 	Authenticate(context.Context, AuthenticationRequest) (*Principal, error)
 }
 
-type UserStatus uint8
+type UserStatus = identity.UserStatus
 
 const (
-	StatusUnknown UserStatus = iota
-	StatusActive
-	StatusDisabled
-	StatusDeleted
+	StatusUnknown  = identity.StatusUnknown
+	StatusActive   = identity.StatusActive
+	StatusDisabled = identity.StatusDisabled
+	StatusDeleted  = identity.StatusDeleted
 )
 
-type UserStatusProvider interface {
-	UserStatus(context.Context, Subject) (UserStatus, error)
-}
+type UserStatusProvider = identity.UserStatusProvider
 
 type LogoutRequest struct {
 	RedirectURI, SessionID string
@@ -70,7 +53,7 @@ type LogoutProvider interface {
 	LogoutURL(context.Context, LogoutRequest) (string, error)
 }
 
-type LogoutEvent struct{ Issuer, Subject, SessionID, TokenID string }
+type LogoutEvent = identity.LogoutEvent
 type LogoutTokenVerifier interface {
 	VerifyLogoutToken(context.Context, string) (*LogoutEvent, error)
 }
@@ -78,5 +61,3 @@ type LogoutTokenVerifier interface {
 type TokenVerifier interface {
 	Verify(context.Context, string) (*Principal, error)
 }
-
-type DecisionRequest struct{ Subject, Object, Action string }

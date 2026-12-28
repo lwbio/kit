@@ -27,7 +27,6 @@ type ErrorReason int32
 const (
 	ErrorReason_AUTH_UNSPECIFIED      ErrorReason = 0
 	ErrorReason_UNAUTHENTICATED       ErrorReason = 1
-	ErrorReason_PERMISSION_DENIED     ErrorReason = 2
 	ErrorReason_INVALID_CREDENTIALS   ErrorReason = 3
 	ErrorReason_AMBIGUOUS_CREDENTIALS ErrorReason = 4
 	ErrorReason_LOGIN_EXPIRED         ErrorReason = 5
@@ -36,9 +35,7 @@ const (
 	ErrorReason_INVALID_ORIGIN        ErrorReason = 8
 	ErrorReason_INVALID_LOGOUT_TOKEN  ErrorReason = 9
 	ErrorReason_AUTH_UNAVAILABLE      ErrorReason = 10
-	ErrorReason_POLICY_UNAVAILABLE    ErrorReason = 11
 	ErrorReason_INVALID_ACTOR         ErrorReason = 12
-	ErrorReason_MISSING_POLICY        ErrorReason = 13
 	ErrorReason_ACCESS_DENIED         ErrorReason = 14
 	ErrorReason_INVALID_RETURN_TO     ErrorReason = 15
 )
@@ -48,7 +45,6 @@ var (
 	ErrorReason_name = map[int32]string{
 		0:  "AUTH_UNSPECIFIED",
 		1:  "UNAUTHENTICATED",
-		2:  "PERMISSION_DENIED",
 		3:  "INVALID_CREDENTIALS",
 		4:  "AMBIGUOUS_CREDENTIALS",
 		5:  "LOGIN_EXPIRED",
@@ -57,16 +53,13 @@ var (
 		8:  "INVALID_ORIGIN",
 		9:  "INVALID_LOGOUT_TOKEN",
 		10: "AUTH_UNAVAILABLE",
-		11: "POLICY_UNAVAILABLE",
 		12: "INVALID_ACTOR",
-		13: "MISSING_POLICY",
 		14: "ACCESS_DENIED",
 		15: "INVALID_RETURN_TO",
 	}
 	ErrorReason_value = map[string]int32{
 		"AUTH_UNSPECIFIED":      0,
 		"UNAUTHENTICATED":       1,
-		"PERMISSION_DENIED":     2,
 		"INVALID_CREDENTIALS":   3,
 		"AMBIGUOUS_CREDENTIALS": 4,
 		"LOGIN_EXPIRED":         5,
@@ -75,9 +68,7 @@ var (
 		"INVALID_ORIGIN":        8,
 		"INVALID_LOGOUT_TOKEN":  9,
 		"AUTH_UNAVAILABLE":      10,
-		"POLICY_UNAVAILABLE":    11,
 		"INVALID_ACTOR":         12,
-		"MISSING_POLICY":        13,
 		"ACCESS_DENIED":         14,
 		"INVALID_RETURN_TO":     15,
 	}
@@ -114,25 +105,22 @@ var File_auth_api_v1_error_proto protoreflect.FileDescriptor
 
 const file_auth_api_v1_error_proto_rawDesc = "" +
 	"\n" +
-	"\x17auth/api/v1/error.proto\x12\vkit.auth.v1\x1a\x13errors/errors.proto*\xcb\x03\n" +
+	"\x17auth/api/v1/error.proto\x12\vkit.auth.v1\x1a\x13errors/errors.proto*\x88\x03\n" +
 	"\vErrorReason\x12\x1a\n" +
 	"\x10AUTH_UNSPECIFIED\x10\x00\x1a\x04\xa8E\xf4\x03\x12\x19\n" +
-	"\x0fUNAUTHENTICATED\x10\x01\x1a\x04\xa8E\x91\x03\x12\x1b\n" +
-	"\x11PERMISSION_DENIED\x10\x02\x1a\x04\xa8E\x93\x03\x12\x1d\n" +
+	"\x0fUNAUTHENTICATED\x10\x01\x1a\x04\xa8E\x91\x03\x12\x1d\n" +
 	"\x13INVALID_CREDENTIALS\x10\x03\x1a\x04\xa8E\x91\x03\x12\x1f\n" +
 	"\x15AMBIGUOUS_CREDENTIALS\x10\x04\x1a\x04\xa8E\x90\x03\x12\x17\n" +
 	"\rLOGIN_EXPIRED\x10\x05\x1a\x04\xa8E\x91\x03\x12\x16\n" +
 	"\fLOGIN_FAILED\x10\x06\x1a\x04\xa8E\x91\x03\x12\x1a\n" +
-	"\x10ACCOUNT_DISABLED\x10\a\x1a\x04\xa8E\x91\x03\x12\x18\n" +
+	"\x10ACCOUNT_DISABLED\x10\a\x1a\x04\xa8E\x93\x03\x12\x18\n" +
 	"\x0eINVALID_ORIGIN\x10\b\x1a\x04\xa8E\x93\x03\x12\x1e\n" +
 	"\x14INVALID_LOGOUT_TOKEN\x10\t\x1a\x04\xa8E\x90\x03\x12\x1a\n" +
 	"\x10AUTH_UNAVAILABLE\x10\n" +
-	"\x1a\x04\xa8E\xf7\x03\x12\x1c\n" +
-	"\x12POLICY_UNAVAILABLE\x10\v\x1a\x04\xa8E\xf7\x03\x12\x17\n" +
-	"\rINVALID_ACTOR\x10\f\x1a\x04\xa8E\x90\x03\x12\x18\n" +
-	"\x0eMISSING_POLICY\x10\r\x1a\x04\xa8E\x93\x03\x12\x17\n" +
+	"\x1a\x04\xa8E\xf7\x03\x12\x17\n" +
+	"\rINVALID_ACTOR\x10\f\x1a\x04\xa8E\x90\x03\x12\x17\n" +
 	"\rACCESS_DENIED\x10\x0e\x1a\x04\xa8E\x93\x03\x12\x1b\n" +
-	"\x11INVALID_RETURN_TO\x10\x0f\x1a\x04\xa8E\x90\x03B)Z'github.com/lwbio/kit/auth/api/v1;authv1b\x06proto3"
+	"\x11INVALID_RETURN_TO\x10\x0f\x1a\x04\xa8E\x90\x03\"\x04\b\x02\x10\x02\"\x04\b\v\x10\v\"\x04\b\r\x10\rB)Z'github.com/lwbio/kit/auth/api/v1;authv1b\x06proto3"
 
 var (
 	file_auth_api_v1_error_proto_rawDescOnce sync.Once

@@ -9,7 +9,8 @@ services. Import packages under `github.com/lwbio/kit`.
 | --- | --- |
 | [aip](aip/README.md), [aip/gormquery](aip/README.md#gorm-queries), [resourcename](resourcename/README.md) | List queries, update masks, cursor pagination and resource name generation |
 | [aip/filtering](aip/README.md#in-memory-filtering), [aip.NewPager](aip/README.md#pagination) | In-memory predicates and query-bound page tokens |
-| [auth](auth/README.md) | User sessions, service authentication, authorization and audit actors |
+| [auth](auth/README.md) | User sessions, service authentication and audit actors |
+| [authz](authz/README.md) | Access declarations, user permissions and service ACLs |
 | [grpcclient](grpcclient/README.md), [stream](stream/README.md) | Shared gRPC connections, transactional RPCs and streaming |
 | [idem](idem/README.md) | Request idempotency and replay with Redis or SQL |
 | [outbox](outbox/README.md) | Durable delivery, retries and custom transports |
@@ -34,7 +35,7 @@ The interactive [Casdoor demo](auth/examples/casdoor/README.md) runs separately.
 ## Development
 
 Go packages, the resource name generator, and shared Proto sources are versioned
-together. When generating a consumer API, read `auth/options.proto`, `aip/aip.proto`,
+together. When generating a consumer API, read `authz/options.proto`, `aip/aip.proto`,
 and `pubsub/pubsub.proto` from the same module version
 used at runtime. The source import paths are relative to the module root.
 

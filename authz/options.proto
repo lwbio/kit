@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package kit.authz.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/lwbio/kit/authz/authzpb;authzpb";
+
+enum Match {
+  ALL = 0;
+  ANY = 1;
+}
+
+message Permission {
+  repeated string permissions = 1;
+  Match match = 2;
+}
+
+// Permissions imply an authenticated user. An explicit false overrides the service default.
+extend google.protobuf.MethodOptions {
+  Permission permission = 53003;
+  bool require_user = 53004;
+}
+
+extend google.protobuf.ServiceOptions {
+  bool all_require_user = 53006;
+}

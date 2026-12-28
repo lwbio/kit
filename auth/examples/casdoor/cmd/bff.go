@@ -16,11 +16,15 @@ import (
 	"github.com/go-kratos/kratos/v3"
 	khttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/lwbio/kit/auth"
-	authv1 "github.com/lwbio/kit/auth/api/v1"
+	demo "github.com/lwbio/kit/auth/examples/casdoor/api"
 	"github.com/lwbio/kit/auth/provider/casdoor"
 	"github.com/lwbio/kit/auth/session"
-	redisstore "github.com/lwbio/kit/auth/session/redis"
-	demo "github.com/lwbio/kit/auth/examples/casdoor/api"
+	redisstore "github.com/lwbio/kit/auth/store/redis"
+	authweb "github.com/lwbio/kit/auth/web"
+	"github.com/lwbio/kit/authz"
+	authzv1 "github.com/lwbio/kit/authz/api/v1"
+	za "github.com/lwbio/kit/authz/provider/casdoor"
+	authzweb "github.com/lwbio/kit/authz/web"
 	"github.com/lwbio/kit/grpcclient"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/oauth2"
@@ -44,7 +48,7 @@ func (s storefront) PreviewWrite(ctx context.Context, req *demo.StockRequest) (*
 }
 
 // The demo's token endpoint is HTTP on the shared container loopback only.
-// Use auth.ClientCredentials with an HTTPS issuer outside this example.
+// Use kit/auth/oauth2.ClientCredentials with an HTTPS issuer outside this example.
 type loopbackTokens struct{ source oauth2.TokenSource }
 
 func (t loopbackTokens) Token(ctx context.Context, service string) (string, error) {
@@ -80,27 +84,28 @@ func runBFF(ctx context.Context) error {
 	cfg := clientcredentials.Config{ClientID: clientID, ClientSecret: secret, TokenURL: issuer + "/api/login/oauth/access_token",
 		AuthStyle: oauth2.AuthStyleInHeader, EndpointParams: url.Values{"resource": {audience}}}
 	tokenCtx := context.WithValue(ctx, oauth2.HTTPClient, localClient)
-	security, err := auth.New(ctx,
-		auth.WithWebSession(p, redisstore.NewStore(db), session.WithOrigin(origin), session.WithLocalDevelopment(),
-			session.WithStatusCheckInterval(5*time.Second), session.WithStatusMaxStaleness(15*time.Second)),
-		auth.WithEnforce(p.Enforcer(permissionID)), auth.WithPermissionCacheTTL(0),
-		auth.WithOutbound(loopbackTokens{cfg.TokenSource(tokenCtx)}),
-	)
+	web, err := authweb.New(ctx, p, redisstore.NewStore(db), authweb.WithAppID(clientID), authweb.WithOrigin(origin), authweb.WithLocalDevelopment(), authweb.WithSessionOptions(session.WithStatusCheckInterval(5*time.Second), session.WithStatusMaxStaleness(15*time.Second)))
 	if err != nil {
 		return err
 	}
-	defer security.Close()
+	defer web.Close()
+	enforcer, err := za.NewEnforcer(issuer, permissionID, clientID, secret, za.WithLocalDevelopment())
+	if err != nil {
+		return err
+	}
+	policy := authz.NewPolicy(authz.WithServices("example.auth.v1.Storefront"), authz.WithUserEnforcer(enforcer))
 	tlsConfig, err := clientTLS()
 	if err != nil {
 		return err
 	}
 	conn, err := grpcclient.New(grpcclient.WithEndpoint(inventoryAddr), grpcclient.WithServiceName("inventory"),
-		grpcclient.WithAuth(security), grpcclient.WithTLSConfig(tlsConfig))
+		grpcclient.WithAuth(auth.Client(loopbackTokens{cfg.TokenSource(tokenCtx)})), grpcclient.WithTLSConfig(tlsConfig))
 	if err != nil {
 		return err
 	}
-	s := khttp.NewServer(khttp.Address(":18101"), khttp.Timeout(10*time.Second), khttp.Middleware(security.User()))
-	authv1.RegisterAuthServiceHTTPServer(s, security.HTTPService())
+	s := khttp.NewServer(khttp.Address(":18101"), khttp.Timeout(10*time.Second), khttp.Middleware(auth.Server(auth.WithSession(web)), authz.Server(policy)))
+	web.Register(s)
+	authzv1.RegisterAuthzServiceHTTPServer(s, authzweb.Service(authzweb.NewPermissions(policy, authzweb.WithCacheTTL(0))))
 	demo.RegisterStorefrontHTTPServer(s, storefront{demo.NewInventoryClient(conn)})
 	s.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

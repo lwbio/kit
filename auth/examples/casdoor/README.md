@@ -19,7 +19,7 @@ WSL2 镜像网络下，若 WSL 内能访问而 Windows 超时，请检查 Docker
 | --- | --- | --- |
 | 登录前读取库存 | GET /api/stock | 401 |
 | 登录后查看当前用户 | GET /auth/me | 200，显示 reader 的 user_id |
-| 查看权限列表 | GET /auth/permissions | 200，只有 stock.read |
+| 查看权限列表 | GET /authz/permissions | 200，只有 stock.read |
 | 读取库存 | GET /api/stock | 200，返回 PUMP-042、可用量 16、caller 为 storefront、actor_id 与 user_id 一致 |
 | 写入预览 | POST /api/stock/preview | 403，BFF 拦截，无下游调用。即使授予 stock.write，预览也只查询库存 |
 | 退出当前会话 | POST /auth/logout | 清除本次登录，Casdoor 仍可能自动登录 |
@@ -30,7 +30,7 @@ WSL2 镜像网络下，若 WSL 内能访问而 Windows 超时，请检查 Docker
 docker compose logs -f bff inventory
 ```
 
-- [BFF](cmd/bff.go) 注册内置 AuthService，完成 OIDC 授权码登录，以 HttpOnly Cookie 关联 Redis 会话。用户权限在 [Storefront Proto](api/demo.proto) 中声明，由 BFF 调用 Casdoor Enforce。示例关闭权限列表缓存。
+- [BFF](cmd/bff.go) 注册LoginService、SessionService 和 AuthzService，完成 OIDC 授权码登录，以 HttpOnly Cookie 关联 Redis 会话。用户权限在 [Storefront Proto](api/demo.proto) 中声明，由 BFF 调用 Casdoor Enforce。示例关闭权限列表缓存。
 - [库存服务](cmd/main.go) 通过 TLS 接收 gRPC 请求，使用 Casdoor JWKS 校验应用 JWT、受众和 `type=application`，将 `admin/demo-web` 映射到 `storefront`。服务 ACL 只允许它调用 Inventory.Lookup。日志中的 Actor 记录原始用户，内部调用不传用户 Token。
 
 ## 初始化与调整
@@ -53,7 +53,7 @@ docker compose down
 
 普通停止保留 MySQL 和密钥卷，Redis 会话随容器删除。修改初始化模板后，如需从零导入，可执行 **`docker compose down -v`，会删除本示例的全部数据和密钥**，然后重新运行启动命令。构建时可通过环境变量 `GOPROXY` 指定可访问的模块代理。
 
-仅用于本机联调。BFF、库存和 Casdoor 共享网络命名空间，让浏览器和容器使用同一个 issuer。默认配置只绑定宿主机回环地址的 18100 和 18101，库存的 18102、MySQL 和 Redis 未发布。示例为本地 HTTP 使用专用 TokenSource，生产环境请使用 HTTPS、独立凭据和 `auth.ClientCredentials`，并移除本地开发选项及初始化授权逻辑。
+仅用于本机联调。BFF、库存和 Casdoor 共享网络命名空间，让浏览器和容器使用同一个 issuer。默认配置只绑定宿主机回环地址的 18100 和 18101，库存的 18102、MySQL 和 Redis 未发布。示例为本地 HTTP 使用专用 TokenSource，生产环境请使用 HTTPS、独立凭据和 `auth/oauth2.ClientCredentials`，并移除本地开发选项及初始化授权逻辑。
 
 ## Embedding in another application
 
@@ -73,17 +73,18 @@ Use an application-lifetime context and initialize auth before creating servers.
 Configure WebConfig with the issuer, client credentials, public HTTPS origin
 and an organization-qualified permission ID such as `lixin/bff`. Register
 `<origin>/auth/callback` and `<origin>/auth/backchannel-logout` at the issuer.
-Route the application's `/auth/*` paths to RunWeb through your TLS proxy.
-The Redis client remains application-owned. The local example returns an Auth
+Route the application's `/auth/*` and `/authz/*` paths to RunWeb through your TLS proxy.
+The Redis client remains application-owned. The local example returns a Web
 that the caller must close. Mount both variants using the generated API.
 
 ```go
-server := khttp.NewServer(khttp.Middleware(security.User()))
-authv1.RegisterAuthServiceHTTPServer(server, security.HTTPService())
+server := khttp.NewServer(khttp.Middleware(auth.Server(auth.WithSession(web)), authz.Server(policy)))
+web.Register(server)
+authzv1.RegisterAuthzServiceHTTPServer(server, authzweb.Service(authzweb.NewPermissions(policy)))
 ```
 
 Navigate to `/auth/login?return_to=/orders`. After the callback, read
-`/auth/me` and `/auth/permissions` with same-origin cookies. To sign out
+`/auth/me` and `/authz/permissions` with same-origin cookies. To sign out
 of the current device and request provider logout from a browser, use
 
 ```js
@@ -103,7 +104,7 @@ the operator role. The equivalent remote decision is
 `["user:10001","order","create"]`. Replace the fixture with your generated API
 and declare every method of each participating service.
 
-For InventoryClient, configure `auth.WithOutbound(source)` on the caller
+For InventoryClient, pass the outgoing token source directly
 and map its signed subject to `orders` in the inventory ServiceConfig.
 Use a machine-only claim and a dedicated audience URI. The
 `InventoryCredentials` example maps `inventory-service` to

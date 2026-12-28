@@ -6,7 +6,7 @@ import (
 	"encoding/base64"
 	"time"
 
-	"github.com/lwbio/kit/auth/provider"
+	"github.com/lwbio/kit/auth/identity"
 )
 
 // Store opens an isolated application namespace. A backend owns its maintenance
@@ -16,15 +16,9 @@ type Store interface {
 }
 
 type Backend interface {
-	LoginStore
 	SessionStore
 	StatusStore
 	Close()
-}
-
-type LoginStore interface {
-	SaveLogin(context.Context, string, string, LoginState) error
-	ConsumeLogin(context.Context, string, string) (*LoginState, error)
 }
 
 type SessionStore interface {
@@ -34,7 +28,7 @@ type SessionStore interface {
 	Revoke(context.Context, string) error
 	RevokeUser(context.Context, string, time.Duration) error
 	// Logout deduplicates the event and revokes by subject and/or provider SID.
-	Logout(context.Context, provider.LogoutEvent, time.Duration) error
+	Logout(context.Context, identity.LogoutEvent, time.Duration) error
 }
 
 type StatusStore interface {
@@ -42,21 +36,14 @@ type StatusStore interface {
 	MarkActive(context.Context, string, time.Duration) error
 }
 
-type LoginState struct {
-	Nonce, Verifier, Origin, ReturnTo string
-}
-
-const LoginTTL = 5 * time.Minute
-const MaxLogins = 8
-
 type Limits struct {
 	Idle, Absolute, Renewal time.Duration
 	MaxSessions             int
 }
 
 type Record struct {
-	Identity    provider.Identity
-	Subject     provider.Subject
+	Identity    identity.Identity
+	Subject     identity.Subject
 	ProviderSID string
 	Created     time.Time
 }
@@ -66,3 +53,6 @@ func Hash(v string) string {
 	b := sha256.Sum256([]byte(v))
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
+
+// Index isolates provider identifiers that are unique only within an issuer.
+func Index(issuer, id string) string { return Hash(Hash(issuer) + id) }

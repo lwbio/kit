@@ -15,6 +15,7 @@ import (
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	"github.com/lwbio/kit/auth"
 	authmq "github.com/lwbio/kit/auth/pubsub"
+	"github.com/lwbio/kit/authz"
 	"github.com/lwbio/kit/grpcclient"
 	"github.com/lwbio/kit/idem"
 	pb "github.com/lwbio/kit/internal/testpb"
@@ -149,21 +150,16 @@ func commandServer(addr string, before ...middleware.Middleware) *kgrpc.Server {
 
 // RunOrders uses a plaintext inventory endpoint for local development.
 func RunOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string) error {
-	return runOrders(ctx, db, addr, rabbitURL, inventoryAddr, nil)
+	return runOrders(ctx, db, addr, rabbitURL, inventoryAddr, nil, nil)
 }
 
 // RunAuthenticatedOrders verifies the caller before idempotency processing.
 // Use a local endpoint or terminate TLS at a trusted proxy for this example.
-func RunAuthenticatedOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string, opts ...auth.Option) error {
-	security, err := auth.New(ctx, opts...)
-	if err != nil {
-		return err
-	}
-	defer security.Close()
-	return runOrders(ctx, db, addr, rabbitURL, inventoryAddr, security)
+func RunAuthenticatedOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string, verifier auth.TokenVerifier, policy *authz.Policy, source auth.ServiceTokenSource) error {
+	return runOrders(ctx, db, addr, rabbitURL, inventoryAddr, auth.Client(source), []middleware.Middleware{auth.Server(auth.WithBearer(verifier)), authz.Server(policy)})
 }
 
-func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string, security *auth.Auth) error {
+func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string, security *auth.ClientAuth, before []middleware.Middleware) error {
 	tx, err := gormtx.New(db)
 	if err != nil {
 		return err
@@ -180,12 +176,12 @@ func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr 
 	if err != nil {
 		return err
 	}
-	var before []middleware.Middleware
+
 	options := []grpcclient.Option{grpcclient.WithEndpoint(inventoryAddr), grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx)}
 	if security == nil {
 		options = append(options, grpcclient.WithInsecure())
 	} else {
-		before = append(before, security.User())
+
 		options = append(options, grpcclient.WithServiceName("inventory-service"), grpcclient.WithAuth(security))
 	}
 	client, err := grpcclient.New(options...)
@@ -231,13 +227,8 @@ func RunInventory(ctx context.Context, db *gorm.DB, addr string) error {
 
 // RunAuthenticatedInventory accepts traffic behind a trusted TLS proxy.
 // Restrict the plaintext listener to the proxy.
-func RunAuthenticatedInventory(ctx context.Context, db *gorm.DB, addr string, opts ...auth.Option) error {
-	security, err := auth.New(ctx, opts...)
-	if err != nil {
-		return err
-	}
-	defer security.Close()
-	return runInventory(ctx, db, addr, security.Service())
+func RunAuthenticatedInventory(ctx context.Context, db *gorm.DB, addr string, verifier auth.ServiceTokenVerifier, policy *authz.Policy) error {
+	return runInventory(ctx, db, addr, auth.Server(auth.WithService(verifier)), authz.Server(policy))
 }
 
 func runInventory(ctx context.Context, db *gorm.DB, addr string, before ...middleware.Middleware) error {

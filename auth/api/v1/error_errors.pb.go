@@ -35,18 +35,6 @@ func ErrorUnauthenticated(format string, args ...interface{}) *errors.Error {
 	return errors.New(401, ErrorReason_UNAUTHENTICATED.String(), fmt.Sprintf(format, args...))
 }
 
-func IsPermissionDenied(err error) bool {
-	if err == nil {
-		return false
-	}
-	e := errors.FromError(err)
-	return e.Reason == ErrorReason_PERMISSION_DENIED.String() && e.Code == 403
-}
-
-func ErrorPermissionDenied(format string, args ...interface{}) *errors.Error {
-	return errors.New(403, ErrorReason_PERMISSION_DENIED.String(), fmt.Sprintf(format, args...))
-}
-
 func IsInvalidCredentials(err error) bool {
 	if err == nil {
 		return false
@@ -100,11 +88,11 @@ func IsAccountDisabled(err error) bool {
 		return false
 	}
 	e := errors.FromError(err)
-	return e.Reason == ErrorReason_ACCOUNT_DISABLED.String() && e.Code == 401
+	return e.Reason == ErrorReason_ACCOUNT_DISABLED.String() && e.Code == 403
 }
 
 func ErrorAccountDisabled(format string, args ...interface{}) *errors.Error {
-	return errors.New(401, ErrorReason_ACCOUNT_DISABLED.String(), fmt.Sprintf(format, args...))
+	return errors.New(403, ErrorReason_ACCOUNT_DISABLED.String(), fmt.Sprintf(format, args...))
 }
 
 func IsInvalidOrigin(err error) bool {
@@ -143,18 +131,6 @@ func ErrorAuthUnavailable(format string, args ...interface{}) *errors.Error {
 	return errors.New(503, ErrorReason_AUTH_UNAVAILABLE.String(), fmt.Sprintf(format, args...))
 }
 
-func IsPolicyUnavailable(err error) bool {
-	if err == nil {
-		return false
-	}
-	e := errors.FromError(err)
-	return e.Reason == ErrorReason_POLICY_UNAVAILABLE.String() && e.Code == 503
-}
-
-func ErrorPolicyUnavailable(format string, args ...interface{}) *errors.Error {
-	return errors.New(503, ErrorReason_POLICY_UNAVAILABLE.String(), fmt.Sprintf(format, args...))
-}
-
 func IsInvalidActor(err error) bool {
 	if err == nil {
 		return false
@@ -165,18 +141,6 @@ func IsInvalidActor(err error) bool {
 
 func ErrorInvalidActor(format string, args ...interface{}) *errors.Error {
 	return errors.New(400, ErrorReason_INVALID_ACTOR.String(), fmt.Sprintf(format, args...))
-}
-
-func IsMissingPolicy(err error) bool {
-	if err == nil {
-		return false
-	}
-	e := errors.FromError(err)
-	return e.Reason == ErrorReason_MISSING_POLICY.String() && e.Code == 403
-}
-
-func ErrorMissingPolicy(format string, args ...interface{}) *errors.Error {
-	return errors.New(403, ErrorReason_MISSING_POLICY.String(), fmt.Sprintf(format, args...))
 }
 
 func IsAccessDenied(err error) bool {

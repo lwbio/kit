@@ -2,6 +2,7 @@ package grpcclient
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/lwbio/kit/grpcclient/grpcclientpb"
 	"github.com/lwbio/kit/internal/actorheader"
 	"github.com/lwbio/kit/internal/requestid"
+	"github.com/lwbio/kit/internal/rpcidentity"
 	"github.com/lwbio/kit/outbox"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -21,7 +23,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
 // Appender is the only dependency of generated outbox clients.
@@ -34,7 +35,7 @@ var keyPattern = regexp.MustCompile("^[a-z0-9_.-]+$")
 
 func checkKey(k string) error {
 	switch k {
-	case "x-user-authorization", "authorization", "proxy-authorization", "cookie", "traceparent", "tracestate", "baggage", "content-type", "user-agent", "te":
+	case rpcidentity.Header, "authorization", "proxy-authorization", "cookie", "traceparent", "tracestate", "baggage", "content-type", "user-agent", "te":
 		return fmt.Errorf("grpcclient: reserved metadata %q", k)
 	}
 	if !keyPattern.MatchString(k) || strings.HasPrefix(k, "grpc-") {
@@ -131,22 +132,17 @@ func methodNames(method string) (protoreflect.FullName, protoreflect.Name, error
 	return protoreflect.FullName(service), protoreflect.Name(name), nil
 }
 
-func prepareRequest(method string, req proto.Message) (proto.Message, string, error) {
-	service, name, err := methodNames(method)
-	if err != nil {
-		return nil, "", err
-	}
-	desc, err := protoregistry.GlobalFiles.FindDescriptorByName(service)
-	if err != nil {
-		return nil, "", fmt.Errorf("grpcclient: %s: %w", method, err)
-	}
-	svc, ok := desc.(protoreflect.ServiceDescriptor)
+func prepareRequest(method string, req proto.Message, canDelegate bool) (proto.Message, string, error) {
+	info, ok := rpcidentity.Lookup(method)
 	if !ok {
-		return nil, "", fmt.Errorf("grpcclient: unknown service %s", service)
+		return nil, "", fmt.Errorf("grpcclient: unknown method %q", method)
 	}
-	m := svc.Methods().ByName(name)
+	m := info.Method
 	if m == nil || req == nil || !req.ProtoReflect().IsValid() || req.ProtoReflect().Descriptor() != m.Input() {
 		return nil, "", fmt.Errorf("grpcclient: invalid method or request type for %s", method)
+	}
+	if info.RequireUser && !canDelegate {
+		return nil, "", errors.New("grpcclient: delegated RPCs cannot be queued")
 	}
 	field, err := grpcclientpb.OutboxMethod(m)
 	if err != nil {
@@ -185,7 +181,7 @@ func (c *Client) Append(ctx context.Context, method string, req proto.Message, o
 	if err := c.validateOutbox(method); err != nil {
 		return "", err
 	}
-	cloned, id, err := prepareRequest(method, req)
+	cloned, id, err := prepareRequest(method, req, c.cfg.tasks != nil)
 	if err != nil {
 		return id, err
 	}
@@ -193,13 +189,22 @@ func (c *Client) Append(ctx context.Context, method string, req proto.Message, o
 	if err != nil {
 		return id, err
 	}
-	body, err := proto.Marshal(cloned)
+	body, err := (proto.MarshalOptions{Deterministic: true}).Marshal(cloned)
 	if err != nil {
 		return id, err
 	}
+	headers := map[string]string{"grpc-metadata": md}
+	if info, ok := rpcidentity.Lookup(method); !ok {
+		return id, errors.New("grpcclient: unknown method")
+	} else if info.RequireUser {
+		headers["grpc-task"] = "user"
+		if err = c.cfg.tasks.Register(ctx, id, method, sha256.Sum256(body)); err != nil {
+			return id, err
+		}
+	}
 	return id, c.box.Append(ctx, outbox.Message{
 		ID: id, Topic: method, ContentType: "application/proto", Body: body,
-		Headers: map[string]string{"grpc-metadata": md},
+		Headers: headers,
 	})
 }
 
@@ -221,17 +226,22 @@ func (d delivery) Deliver(ctx context.Context, msg outbox.Message) error {
 	if _, _, err := methodNames(msg.Topic); err != nil {
 		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "INVALID_METHOD", Err: err}
 	}
+	info, ok := rpcidentity.Lookup(msg.Topic)
+	if !ok {
+		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorInfrastructure, Code: "MISSING_DESCRIPTOR", Err: fmt.Errorf("grpcclient: link descriptor for %s", msg.Topic)}
+	}
+	// 已登记的用户任务不能因服务升级而变成纯机器调用。标记仅用于拒绝降级，不能证明授权。
+	if mode := msg.Headers["grpc-task"]; mode != "" && (mode != "user" || !info.RequireUser) {
+		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "TASK_POLICY_CHANGED", Err: errors.New("grpcclient: task delegation policy changed")}
+	}
+	if info.RequireUser && (msg.Headers["grpc-task"] != "user" || c == nil || c.cfg.tasks == nil || msg.ID == "") {
+		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "DELEGATION_REQUIRED", Err: errors.New("grpcclient: missing task authorization for delegated RPC")}
+	}
 	if err := c.validateOutbox(msg.Topic); err != nil {
 		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "OUTBOX_POLICY_DENIED", Err: err}
 	}
-	service, method, _ := methodNames(msg.Topic)
-	desc, lookupErr := protoregistry.GlobalFiles.FindDescriptorByName(service)
-	svc, ok := desc.(protoreflect.ServiceDescriptor)
-	if lookupErr != nil || !ok || svc.Methods().ByName(method) == nil {
-		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorInfrastructure, Code: "MISSING_DESCRIPTOR", Err: fmt.Errorf("grpcclient: link descriptor for %s", msg.Topic)}
-	}
-	field, policyErr := grpcclientpb.OutboxMethod(svc.Methods().ByName(method))
-	if policyErr != nil || field == nil {
+	field, err := grpcclientpb.OutboxMethod(info.Method)
+	if err != nil || field == nil {
 		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "OUTBOX_DISABLED", Err: errors.New("grpcclient: method no longer supports outbox")}
 	}
 	md, err := decodeMetadata(msg.Headers["grpc-metadata"])
@@ -239,6 +249,19 @@ func (d delivery) Deliver(ctx context.Context, msg outbox.Message) error {
 		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "INVALID_METADATA", Err: err}
 	}
 	ctx = metadata.NewOutgoingContext(ctx, md)
+	if info.RequireUser {
+		ctx, err = c.cfg.tasks.Authorize(ctx, msg.ID, msg.Topic, sha256.Sum256(msg.Body))
+		if err != nil {
+			kind := outbox.DeliveryErrorPermanent
+			if status.Code(err) == codes.Unavailable || status.Code(err) == codes.DeadlineExceeded {
+				kind = outbox.DeliveryErrorInfrastructure
+			}
+			return &outbox.DeliveryError{Kind: kind, Code: "TASK_AUTHORIZATION", Err: err}
+		}
+		if ctx == nil {
+			return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "TASK_AUTHORIZATION", Err: errors.New("missing task context")}
+		}
+	}
 	var reply []byte
 	err = c.invoke(ctx, msg.Topic, msg.Body, &reply, c.cfg.delivery, grpc.ForceCodec(rawCodec{}), grpc.MaxCallSendMsgSize(c.cfg.outbox.MaxBodyBytes))
 	if err == nil {

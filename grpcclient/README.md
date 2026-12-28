@@ -78,13 +78,18 @@ code uses the full method constants from the regular gRPC bindings.
 
 Initialize `tx` with a [transaction adapter](../transaction/README.md) and
 run `outbox.Migrate(ctx, tx)` before accepting commands.
-Both writer and relay must provide an OutboxPolicy that validates the full method against the current contract and rejects calls needing a user. See the inventory example.
+Configure `WithOutboxPolicy(policy)` on every gRPC outbox writer and relay.
+The injected `OutboxPolicy` implements `ValidateMethod(method string) error`
+using the receiver contract. Missing policies fail construction. A rejected
+method fails before enqueue and produces a permanent `OUTBOX_POLICY_DENIED`
+on delivery. Removing the outbox annotation also prevents delivery.
+The inventory example limits the policy to the ReserveStock RPC.
 
 ```go
 client, err := grpcclient.New(
     grpcclient.WithDestinationName("inventory"),
     grpcclient.WithEndpoint("inventory.example.com:443"),
-    grpcclient.WithOutboxPolicy(inventoryPolicy{}),
+    grpcclient.WithOutboxPolicy(policy),
     grpcclient.WithOutbox(tx),
 )
 if err != nil { return err }
@@ -111,10 +116,18 @@ and check the receiver's size limit too.
 
 ## Metadata and authentication
 
+Delegated calls requiring a user must run synchronously. The outbox rejects
+these methods and reserves the `x-user-authorization` metadata key.
+Link generated RPC descriptors in both the writer and the relay. A standalone
+relay can use a blank import of the generated business package. Missing
+descriptors produce an infrastructure error (`MISSING_DESCRIPTOR`) before
+network I/O. A linked delegated method produces a permanent error
+(`DELEGATION_REQUIRED`), including tasks written before a policy change.
+
 Use `grpcclient.WithForwardMetadata("x-tenant")` to persist selected values.
 Explicit `grpcclient.WithMetadata(md)` overrides outgoing, incoming and Kratos
 request headers in that order. Authorization, cookies and trace headers are
-reserved. Use `WithServiceName` and `WithAuth(security)` for TLS service
+reserved. Use `WithServiceName` and `WithAuth(auth.Client(source))` for TLS service
 credentials and context extraction of the [audit actor](../auth/api/v1/actor.proto).
 The `x-actor` value is unpadded Base64URL over Protobuf. Use the same wire
 format on all publishers, consumers and relays. Configure them

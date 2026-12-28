@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package kit.auth.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/lwbio/kit/auth/api/v1;authv1";
+
+service LoginService {
+  rpc Login(LoginRequest) returns (LoginReply) {
+    option (google.api.http) = {get: "/auth/login"};
+  }
+  rpc Callback(CallbackRequest) returns (CallbackReply) {
+    option (google.api.http) = {get: "/auth/callback"};
+  }
+  rpc BackchannelLogout(BackchannelLogoutRequest) returns (BackchannelLogoutReply) {
+    option (google.api.http) = {
+      post: "/auth/backchannel-logout"
+      body: "*"
+    };
+  }
+}
+
+message LoginRequest {
+  string return_to = 1;
+  bool reauth = 2;
+}
+message LoginReply {}
+message CallbackRequest {
+  string code = 1;
+  string state = 2;
+  string error = 3;
+  string error_description = 4;
+  string iss = 5;
+}
+message CallbackReply {}
+message BackchannelLogoutRequest {
+  string logout_token = 1;
+}
+message BackchannelLogoutReply {}

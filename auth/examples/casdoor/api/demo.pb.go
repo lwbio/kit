@@ -7,7 +7,7 @@
 package demo
 
 import (
-	_ "github.com/lwbio/kit/auth/authpb"
+	_ "github.com/lwbio/kit/authz/authzpb"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -155,7 +155,7 @@ var File_auth_examples_casdoor_api_demo_proto protoreflect.FileDescriptor
 
 const file_auth_examples_casdoor_api_demo_proto_rawDesc = "" +
 	"\n" +
-	"$auth/examples/casdoor/api/demo.proto\x12\x0fexample.auth.v1\x1a\x12auth/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x0e\n" +
+	"$auth/examples/casdoor/api/demo.proto\x12\x0fexample.auth.v1\x1a\x13authz/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x0e\n" +
 	"\fStockRequest\"\xc4\x01\n" +
 	"\n" +
 	"StockReply\x12\x10\n" +
@@ -170,11 +170,11 @@ const file_auth_examples_casdoor_api_demo_proto_rawDesc = "" +
 	"\x06app_id\x18\a \x01(\tR\x05appId2\xf0\x01\n" +
 	"\n" +
 	"Storefront\x12f\n" +
-	"\x04Read\x12\x1d.example.auth.v1.StockRequest\x1a\x1b.example.auth.v1.StockReply\"\"\xda\xf3\x18\f\n" +
+	"\x04Read\x12\x1d.example.auth.v1.StockRequest\x1a\x1b.example.auth.v1.StockReply\"\"\xda\xf0\x19\f\n" +
 	"\n" +
 	"stock.read\x82\xd3\xe4\x93\x02\f\x12\n" +
 	"/api/stock\x12z\n" +
-	"\fPreviewWrite\x12\x1d.example.auth.v1.StockRequest\x1a\x1b.example.auth.v1.StockReply\".\xda\xf3\x18\r\n" +
+	"\fPreviewWrite\x12\x1d.example.auth.v1.StockRequest\x1a\x1b.example.auth.v1.StockReply\".\xda\xf0\x19\r\n" +
 	"\vstock.write\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/api/stock/preview2Q\n" +
 	"\tInventory\x12D\n" +
 	"\x06Lookup\x12\x1d.example.auth.v1.StockRequest\x1a\x1b.example.auth.v1.StockReplyB5Z3github.com/lwbio/kit/auth/examples/casdoor/api;demob\x06proto3"

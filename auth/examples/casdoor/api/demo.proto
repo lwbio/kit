@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package example.auth.v1;
 
-import "auth/options.proto";
+import "authz/options.proto";
 import "google/api/annotations.proto";
 
 option go_package = "github.com/lwbio/kit/auth/examples/casdoor/api;demo";
@@ -11,14 +11,14 @@ option go_package = "github.com/lwbio/kit/auth/examples/casdoor/api;demo";
 service Storefront {
   rpc Read(StockRequest) returns (StockReply) {
     option (google.api.http) = {get: "/api/stock"};
-    option (kit.auth.v1.permission) = {permissions: "stock.read"};
+    option (kit.authz.v1.permission) = {permissions: "stock.read"};
   }
   rpc PreviewWrite(StockRequest) returns (StockReply) {
     option (google.api.http) = {
       post: "/api/stock/preview"
       body: "*"
     };
-    option (kit.auth.v1.permission) = {permissions: "stock.write"};
+    option (kit.authz.v1.permission) = {permissions: "stock.write"};
   }
 }
 

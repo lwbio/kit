@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/lwbio/kit/auth/internal/identityctx"
-	"github.com/lwbio/kit/auth/session"
 )
 
 func TestExplicitActor(t *testing.T) {
@@ -40,9 +39,20 @@ func TestExplicitActor(t *testing.T) {
 }
 
 func TestClearPrincipal(t *testing.T) {
-	p := principal{user: Identity{UserID: "alice"}, actor: UserActor("alice"), service: Service{ID: "svc"}, session: &session.Record{}}
+	p := principal{user: Identity{UserID: "alice"}, actor: UserActor("alice"), service: Service{ID: "svc"}, kind: KindDelegated}
 	ctx := context.WithValue(t.Context(), identityKey{}, p)
 	if current(identityctx.Clear(ctx)) != (principal{}) || current(ctx) != p {
 		t.Fatal("principal was retained or parent changed")
+	}
+}
+
+func TestAuditActorDoesNotAuthenticate(t *testing.T) {
+	ctx := WithActor(t.Context(), UserActor("alice"))
+	if _, ok := AuthenticationFromContext(ctx); ok {
+		t.Fatal("audit identity authenticated")
+	}
+	ctx = context.WithValue(ctx, identityKey{}, principal{kind: KindAnonymous})
+	if r, ok := AuthenticationFromContext(ctx); !ok || r.Kind != KindAnonymous {
+		t.Fatal("anonymous request lost")
 	}
 }
