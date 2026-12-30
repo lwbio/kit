@@ -18,3 +18,14 @@ func TestDelegationCannotBeQueued(t *testing.T) {
 		t.Fatal("persisted delegated credentials")
 	}
 }
+
+func TestOutboxReservedMetadata(t *testing.T) {
+	for _, key := range []string{"x-user-authorization", "x-user-binding-bin", "x-actor", "X-Tenant", "Cookie", "Authorization", "Proxy-Authorization"} {
+		if err := grpcclient.WithMetadata(metadata.MD{key: {"forged"}})(metadata.MD{}); err == nil {
+			t.Fatal("accepted", key)
+		}
+	}
+	if err := grpcclient.WithMetadata(metadata.Pairs("x-request-id", "id"))(metadata.MD{}); err != nil {
+		t.Fatal(err)
+	}
+}

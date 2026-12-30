@@ -15,16 +15,15 @@ import (
 	"github.com/go-kratos/kratos/v3/registry"
 	"github.com/go-kratos/kratos/v3/transport"
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
-	"github.com/lwbio/kit/internal/actorheader"
-	"github.com/lwbio/kit/internal/rpcidentity"
+	"github.com/lwbio/kit/authz"
 	"github.com/lwbio/kit/outbox"
 	"github.com/lwbio/kit/transaction"
+	"github.com/lwbio/kit/workload"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/metadata"
 )
 
 var (
@@ -32,12 +31,6 @@ var (
 	ErrOutboxDisabled = errors.New("grpcclient: outbox disabled")
 	ErrClosed         = errors.New("grpcclient: client stopped")
 )
-
-// AuthProvider separates transport credentials from durable audit metadata.
-type AuthProvider interface {
-	Credentials(audience string) (credentials.PerRPCCredentials, error)
-	ActorMetadata(context.Context) string
-}
 
 // TaskAuthorizer binds a task reference to one service, method and canonical payload.
 // Register validates the initiating user. Authorize rechecks the grant and
@@ -58,23 +51,40 @@ func WithTaskAuthorizer(a TaskAuthorizer) Option {
 	}
 }
 
+// WithWorkload binds a connection to an authenticated destination. Pass nil for
+// users on machine-only connections. Receiver ACLs apply to both kinds of call.
+func WithWorkload(runtime *workload.Runtime, target string, contract *authz.Contract, users workload.UserCredentials) Option {
+	return func(c *config) error {
+		if c.secure != nil || runtime == nil || target == "" || contract == nil {
+			return errors.New("grpcclient: invalid workload policy")
+		}
+		c.secure = func() (string, *tls.Config, credentials.PerRPCCredentials, error) {
+			return runtime.ClientPolicy(target, contract, users)
+		}
+		c.target = target
+		return nil
+	}
+}
+
 type config struct {
-	tasks                              TaskAuthorizer
-	policy                             OutboxPolicy
-	auth                               AuthProvider
+	secure func() (string, *tls.Config, credentials.PerRPCCredentials, error)
+	target string
+	tasks  TaskAuthorizer
+	policy OutboxPolicy
+
 	serviceName, endpoint, destination string
 	discovery                          registry.Discovery
 	conn                               *grpc.ClientConn
 	insecure                           bool
 	tls                                *tls.Config
-	credentials                        credentials.PerRPCCredentials
-	dial                               []grpc.DialOption
-	direct, delivery                   []middleware.Middleware
-	timeout                            time.Duration
-	database                           transaction.Database
-	outbox                             outbox.Config
-	forward                            []string
-	classify                           ErrorClassifier
+
+	dial             []grpc.DialOption
+	direct, delivery []middleware.Middleware
+	timeout          time.Duration
+	database         transaction.Database
+	outbox           outbox.Config
+	forward          []string
+	classify         ErrorClassifier
 }
 type Option func(*config) error
 
@@ -112,21 +122,6 @@ func WithTLSConfig(cfg *tls.Config) Option {
 	}
 }
 
-// WithAuth uses the service name as the target audience. The attached
-// credentials require TLS on both unary and streaming calls.
-func WithAuth(provider AuthProvider) Option {
-	return func(c *config) error {
-		if provider == nil || c.auth != nil {
-			return errors.New("grpcclient: expected one auth provider")
-		}
-		c.auth = provider
-		return nil
-	}
-}
-
-func WithPerRPCCredentials(creds credentials.PerRPCCredentials) Option {
-	return func(c *config) error { c.credentials = creds; return nil }
-}
 func WithDialOptions(opts ...grpc.DialOption) Option {
 	return func(c *config) error { c.dial = append(c.dial, opts...); return nil }
 }
@@ -198,6 +193,17 @@ func New(opts ...Option) (*Client, error) {
 			return nil, err
 		}
 	}
+	if cfg.secure != nil {
+		if cfg.insecure || cfg.tls != nil || cfg.conn != nil || cfg.endpoint != "" || cfg.discovery != nil || len(cfg.dial) > 0 || cfg.serviceName != "" && cfg.serviceName != cfg.target {
+			return nil, errors.New("grpcclient: workload controls destination, credentials and TLS")
+		}
+		endpoint, tlsPolicy, creds, err := cfg.secure()
+		if err != nil {
+			return nil, err
+		}
+		cfg.endpoint, cfg.tls, cfg.serviceName = endpoint, tlsPolicy, cfg.target
+		cfg.dial = []grpc.DialOption{grpc.WithPerRPCCredentials(creds)}
+	}
 	if cfg.timeout <= 0 || cfg.insecure && cfg.tls != nil {
 		return nil, errors.New("grpcclient: invalid timeout or conflicting TLS options")
 	}
@@ -215,21 +221,6 @@ func New(opts ...Option) (*Client, error) {
 	}
 	if cfg.conn == nil && cfg.endpoint == "" && !cfg.outbox.WriteOnly {
 		return nil, ErrNoConnection
-	}
-	if cfg.auth != nil {
-		if cfg.credentials != nil || cfg.insecure {
-			return nil, errors.New("grpcclient: WithAuth conflicts with insecure transport or explicit credentials")
-		}
-		if cfg.conn != nil || cfg.endpoint != "" {
-			creds, err := cfg.auth.Credentials(cfg.serviceName)
-			if err != nil {
-				return nil, err
-			}
-			if creds == nil || !creds.RequireTransportSecurity() {
-				return nil, errors.New("grpcclient: secure credentials required")
-			}
-			cfg.credentials = creds
-		}
 	}
 	c := &Client{cfg: cfg, conn: cfg.conn}
 	if cfg.database != nil {
@@ -358,33 +349,6 @@ func (c *Client) admit() error {
 	return nil
 }
 
-func (c *Client) callOptions(opts []grpc.CallOption) []grpc.CallOption {
-	if c.cfg.credentials == nil {
-		return opts
-	}
-	return append(opts[:len(opts):len(opts)], grpc.PerRPCCredentials(c.cfg.credentials))
-}
-
-// Never import an untrusted actor or a user's credential from outgoing metadata.
-func (c *Client) authContext(ctx context.Context) context.Context {
-	if c.cfg.auth == nil {
-		return ctx
-	}
-	md, _ := metadata.FromOutgoingContext(ctx)
-	if md == nil {
-		md = metadata.MD{}
-	}
-	md.Delete("authorization")
-	md.Delete(rpcidentity.Header)
-	md.Delete("proxy-authorization")
-	md.Delete("cookie")
-	md.Delete(actorheader.Name)
-	if actor := c.cfg.auth.ActorMetadata(ctx); actor != "" {
-		md.Set(actorheader.Name, actor)
-	}
-	return metadata.NewOutgoingContext(ctx, md)
-}
-
 func (c *Client) Invoke(ctx context.Context, method string, req, reply any, opts ...grpc.CallOption) error {
 	if err := c.admit(); err != nil {
 		return err
@@ -392,12 +356,12 @@ func (c *Client) Invoke(ctx context.Context, method string, req, reply any, opts
 	defer c.calls.Done()
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.timeout)
 	defer cancel()
-	return c.invoke(c.authContext(ctx), method, req, reply, c.cfg.direct, opts...)
+	return c.invoke(ctx, method, req, reply, c.cfg.direct, opts...)
 }
 
 func (c *Client) invoke(ctx context.Context, method string, req, reply any, ms []middleware.Middleware, opts ...grpc.CallOption) error {
 	call := func(ctx context.Context, request any) (any, error) {
-		return reply, c.conn.Invoke(ctx, method, request, reply, c.callOptions(opts)...)
+		return reply, c.conn.Invoke(ctx, method, request, reply, opts...)
 	}
 	if c.cfg.conn != nil && len(ms) > 0 {
 		call = middleware.Chain(ms...)(call)
@@ -412,7 +376,7 @@ func (c *Client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method st
 	}
 	done := sync.OnceFunc(c.calls.Done)
 	opts = append(opts[:len(opts):len(opts)], grpc.OnFinish(func(error) { done() }))
-	stream, err := c.conn.NewStream(c.authContext(ctx), desc, method, c.callOptions(opts)...)
+	stream, err := c.conn.NewStream(ctx, desc, method, opts...)
 	if err != nil {
 		done()
 	}

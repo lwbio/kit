@@ -116,22 +116,21 @@ and check the receiver's size limit too.
 
 ## Metadata and authentication
 
-Delegated calls requiring a user must run synchronously. The outbox rejects
-these methods and reserves the `x-user-authorization` metadata key.
-Link generated RPC descriptors in both the writer and the relay. A standalone
-relay can use a blank import of the generated business package. Missing
-descriptors produce an infrastructure error (`MISSING_DESCRIPTOR`) before
-network I/O. A linked delegated method produces a permanent error
-(`DELEGATION_REQUIRED`), including tasks written before a policy change.
+Use `WithWorkload(runtime, target, contract, users)` for workload connections.
+The runtime supplies both the destination and its mutual TLS policy. Pass nil
+for users when a client only calls machine methods. Borrowed connections,
+arbitrary dial options and a second destination cannot be combined with this option.
 
-Use `grpcclient.WithForwardMetadata("x-tenant")` to persist selected values.
-Explicit `grpcclient.WithMetadata(md)` overrides outgoing, incoming and Kratos
-request headers in that order. Authorization, cookies and trace headers are
-reserved. Use `WithServiceName` and `WithAuth(auth.Client(source))` for TLS service
-credentials and context extraction of the [audit actor](../auth/api/v1/actor.proto).
-The `x-actor` value is unpadded Base64URL over Protobuf. Use the same wire
-format on all publishers, consumers and relays. Configure them
-on both writer and relay. Alternatively supply `WithPerRPCCredentials` alone.
+Link the generated service package in the relay so it can verify method options.
+Enqueue and delivery both validate the current policy. User tasks additionally
+require a TaskAuthorizer. Register validates the confirmed operation locally.
+Authorize obtains fresh credentials for each attempt. Credentials and authorization
+references must never be put into the outbox.
+
+Use `WithForwardMetadata("order-tag")` for application metadata.
+Explicit `WithMetadata(md)` overrides forwarded values. Credentials, cookies,
+trace headers and x- headers other than x-request-id are reserved. Use the
+[actor](../actor/actor.go) package for audit snapshots on messages.
 `WithMiddleware` applies to direct unary calls. `WithDeliveryMiddleware`
 receives serialized request bytes during delivery.
 
@@ -142,8 +141,7 @@ then `default`. When multiple gRPC targets share one table, give each a
 distinct, stable destination so workers only claim their own tasks. For
 separate deployments, use `outbox.WithWriteOnly()` without an endpoint on
 the writer and `outbox.WithRelayOnly()` with an endpoint on the worker.
-Use the same database and route. The worker needs no application protobuf
-bindings. Keep old RPC methods compatible until their queued calls drain.
+Use the same database and route. The worker must link application protobuf bindings. Keep old RPC methods compatible until their queued calls drain.
 
 Unavailable endpoints pause claims or retry without spending the failure
 budget. InvalidArgument and AlreadyExists are permanent by default.

@@ -13,9 +13,8 @@ import (
 	"github.com/go-kratos/kratos/v3/middleware"
 	"github.com/go-kratos/kratos/v3/transport"
 	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
-	"github.com/lwbio/kit/auth"
-	authmq "github.com/lwbio/kit/auth/pubsub"
-	"github.com/lwbio/kit/authz"
+	"github.com/lwbio/kit/actor"
+	actormq "github.com/lwbio/kit/actor/pubsub"
 	"github.com/lwbio/kit/grpcclient"
 	"github.com/lwbio/kit/idem"
 	pb "github.com/lwbio/kit/internal/testpb"
@@ -117,7 +116,7 @@ func (s *orders) CreateOrder(ctx context.Context, r *pb.CreateOrderRequest) (*em
 			return err
 		}
 		event := &pb.OrderCreatedEvent{OrderId: r.OrderId, SkuId: r.SkuId, Quantity: r.Quantity}
-		// Keep the transaction context so authmq.Publisher can snapshot the actor.
+		// Keep the transaction context so actormq.Publisher can snapshot the actor.
 		if _, err := s.events.Append(ctx, pb.Event_EVENT_ORDER_CREATED, event, pubsub.WithRoutingKey("orders.created"), pubsub.WithErrorOnUnroutable()); err != nil {
 			return err
 		}
@@ -150,16 +149,6 @@ func commandServer(addr string, before ...middleware.Middleware) *kgrpc.Server {
 
 // RunOrders uses a plaintext inventory endpoint for local development.
 func RunOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string) error {
-	return runOrders(ctx, db, addr, rabbitURL, inventoryAddr, nil, nil)
-}
-
-// RunAuthenticatedOrders verifies the caller before idempotency processing.
-// Use a local endpoint or terminate TLS at a trusted proxy for this example.
-func RunAuthenticatedOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string, verifier auth.TokenVerifier, policy *authz.Policy, source auth.ServiceTokenSource) error {
-	return runOrders(ctx, db, addr, rabbitURL, inventoryAddr, auth.Client(source), []middleware.Middleware{auth.Server(auth.WithBearer(verifier)), authz.Server(policy)})
-}
-
-func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr string, security *auth.ClientAuth, before []middleware.Middleware) error {
 	tx, err := gormtx.New(db)
 	if err != nil {
 		return err
@@ -171,24 +160,19 @@ func runOrders(ctx context.Context, db *gorm.DB, addr, rabbitURL, inventoryAddr 
 	events, err := pubsub.NewPublisher(
 		runtime,
 		pubsub.WithEvents(pb.Event_EVENT_ORDER_CREATED),
-		pubsub.WithPublisherMiddleware(authmq.Publisher()),
+		pubsub.WithPublisherMiddleware(actormq.Publisher()),
 		pubsub.WithOutbox(tx))
 	if err != nil {
 		return err
 	}
 
 	options := []grpcclient.Option{grpcclient.WithEndpoint(inventoryAddr), grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx)}
-	if security == nil {
-		options = append(options, grpcclient.WithInsecure())
-	} else {
-
-		options = append(options, grpcclient.WithServiceName("inventory-service"), grpcclient.WithAuth(security))
-	}
+	options = append(options, grpcclient.WithInsecure())
 	client, err := grpcclient.New(options...)
 	if err != nil {
 		return err
 	}
-	api := commandServer(addr, before...)
+	api := commandServer(addr)
 	pb.RegisterOrderServiceServer(api, &orders{data: newData(tx), events: events, stock: pb.NewInventoryServiceOutboxClient(client)})
 	return kratos.New(kratos.Name("orders"), kratos.Context(ctx), kratos.Server(api, events, client)).Run()
 }
@@ -199,7 +183,7 @@ func RunOrderAudit(ctx context.Context, rabbitURL string) error {
 	if err != nil {
 		return err
 	}
-	sub, err := pubsub.NewSubscriber(runtime, pubsub.WithSubscriberMiddleware(authmq.Subscriber()))
+	sub, err := pubsub.NewSubscriber(runtime, pubsub.WithSubscriberMiddleware(actormq.Subscriber()))
 	if err != nil {
 		return err
 	}
@@ -213,7 +197,7 @@ func RunOrderAudit(ctx context.Context, rabbitURL string) error {
 func auditOrder(ctx context.Context, event *pb.OrderCreatedEvent) error {
 	// The actor is unverified audit metadata. Never authorize an action with it.
 	logger := slog.With("order_id", event.OrderId)
-	if actor, ok := auth.ActorFromContext(ctx); ok {
+	if actor, ok := actor.FromContext(ctx); ok {
 		logger = logger.With("actor_type", actor.Type, "actor_id", actor.ID,
 			"actor_name", actor.Name, "tenant_id", actor.TenantID, "app_id", actor.AppID)
 	}
@@ -222,21 +206,11 @@ func auditOrder(ctx context.Context, event *pb.OrderCreatedEvent) error {
 }
 
 func RunInventory(ctx context.Context, db *gorm.DB, addr string) error {
-	return runInventory(ctx, db, addr)
-}
-
-// RunAuthenticatedInventory accepts traffic behind a trusted TLS proxy.
-// Restrict the plaintext listener to the proxy.
-func RunAuthenticatedInventory(ctx context.Context, db *gorm.DB, addr string, verifier auth.ServiceTokenVerifier, policy *authz.Policy) error {
-	return runInventory(ctx, db, addr, auth.Server(auth.WithService(verifier)), authz.Server(policy))
-}
-
-func runInventory(ctx context.Context, db *gorm.DB, addr string, before ...middleware.Middleware) error {
 	tx, err := gormtx.New(db)
 	if err != nil {
 		return err
 	}
-	api := commandServer(addr, before...)
+	api := commandServer(addr)
 	pb.RegisterInventoryServiceServer(api, &inventory{data: newData(tx)})
 	return kratos.New(kratos.Name("inventory"), kratos.Context(ctx), kratos.Server(api)).Run()
 }

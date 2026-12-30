@@ -9,8 +9,10 @@ services. Import packages under `github.com/lwbio/kit`.
 | --- | --- |
 | [aip](aip/README.md), [aip/gormquery](aip/README.md#gorm-queries), [resourcename](resourcename/README.md) | List queries, update masks, cursor pagination and resource name generation |
 | [aip/filtering](aip/README.md#in-memory-filtering), [aip.NewPager](aip/README.md#pagination) | In-memory predicates and query-bound page tokens |
-| [auth](auth/README.md) | User sessions, service authentication and audit actors |
-| [authz](authz/README.md) | Access declarations, user permissions and service ACLs |
+| [workload](workload/README.md) | Service identity, mutual TLS, local ACLs and RPC gates |
+| [actor](actor/actor.go) | Audit snapshots and message propagation |
+| [httpsapi](httpsapi/server.go) | HTTPS and MCP access to registered gRPC handlers |
+| [authz](authz/README.md) | RPC permission declarations and contract compilation |
 | [grpcclient](grpcclient/README.md), [stream](stream/README.md) | Shared gRPC connections, transactional RPCs and streaming |
 | [idem](idem/README.md) | Request idempotency and replay with Redis or SQL |
 | [outbox](outbox/README.md) | Durable delivery, retries and custom transports |
@@ -30,7 +32,7 @@ and their disposable data volumes afterward. Each package guide includes an indi
 
 The suite includes [streaming storage transfers](grpcclient/README.md#run-the-storage-example)
 and [orders with two outbox transports](outbox/examples/kratosoutbox/README.md).
-The interactive [Casdoor demo](auth/examples/casdoor/README.md) runs separately.
+
 
 ## Development
 
