@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package kit.authz.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/lwbio/kit/authz/authzpb;authzpb";
+
+// 服务权限目录。
+message PermissionCatalog {
+  // 服务唯一标识，例如 finance-service。
+  string service_id = 1;
+
+  // 服务显示名称，例如财务服务。
+  string display_name = 2;
+
+  // 服务权限目录说明。
+  string description = 3;
+
+  // 展示顺序，数值越小越靠前。
+  int32 sort_order = 4;
+
+  // 顶层权限分组。
+  repeated PermissionGroup groups = 5;
+
+  // 直接归属于服务的权限。
+  repeated PermissionDefinition permissions = 6;
+}
+
+// 权限分组，支持递归嵌套。
+message PermissionGroup {
+  // 分组编码，在同一父节点下唯一。
+  string code = 1;
+
+  // 分组显示名称。
+  string display_name = 2;
+
+  // 分组说明。
+  string description = 3;
+
+  // 展示顺序，数值越小越靠前。
+  int32 sort_order = 4;
+
+  // 子分组。
+  repeated PermissionGroup groups = 5;
+
+  // 当前分组下的权限。
+  repeated PermissionDefinition permissions = 6;
+}
+
+// 权限定义，可被 RPC 和业务代码引用。
+message PermissionDefinition {
+  // 全局唯一权限编码，例如 finance.book.create。
+  string code = 1;
+
+  // 权限显示名称，例如创建账本。
+  string display_name = 2;
+
+  // 权限用途及业务说明。
+  string description = 3;
+
+  // 展示顺序，数值越小越靠前。
+  int32 sort_order = 4;
+
+  // 是否已经废弃。
+  bool deprecated = 5;
+
+  // 废弃说明及迁移建议。
+  string deprecation_message = 6;
+
+  // 替代当前权限的权限编码。
+  repeated string replacement_codes = 7;
+
+  // 服务内允许授予该权限的资源范围。空列表禁止资源授权，不影响 Identity RBAC。
+  repeated string resource_scopes = 8;
+}
+
+// 在 protobuf 文件级别声明服务权限目录。
+extend google.protobuf.FileOptions {
+  PermissionCatalog permission_catalog = 53008;
+}

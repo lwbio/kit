@@ -51,13 +51,9 @@ INSERT INTO inventory VALUES ('sku-1', 10);
 ### Run the services
 
 Start the inventory service on 127.0.0.1:9001 and pass that address to
-RunOrders for the local plaintext demo. For authenticated calls, use
-`RunAuthenticatedOrders` with a JWT verifier, an `*authz.Policy` and an outbound
-`auth.ServiceTokenSource`. Grant the user `order.create`. Send the user access token as
-Bearer metadata to CreateOrder. Point the inventory client at a trusted TLS
-endpoint serving `RunAuthenticatedInventory`. Its service ACL must allow the
-orders principal to invoke `kit.testing.v1.InventoryService`. Restrict the
-example's plaintext listeners to the TLS proxies.
+RunOrders for the local plaintext demo. Keep both listeners on loopback.
+Production receivers use workload.NewServer and receiver-local ACLs.
+Use grpcclient.WithWorkload for authenticated delivery.
 
 After the publisher declares the OrderCreatedEvent exchange, start
 `RunOrderAudit(ctx, rabbitURL)` in another process using the same broker.

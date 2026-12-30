@@ -12,10 +12,10 @@ import (
 	"buf.build/go/protovalidate"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/go-kratos/kratos/v3/transport"
+	"github.com/lwbio/kit/authz"
 	"github.com/lwbio/kit/grpcclient/grpcclientpb"
-	"github.com/lwbio/kit/internal/actorheader"
 	"github.com/lwbio/kit/internal/requestid"
-	"github.com/lwbio/kit/internal/rpcidentity"
+	"github.com/lwbio/kit/internal/rpcmeta"
 	"github.com/lwbio/kit/outbox"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -34,8 +34,11 @@ type AppendOption func(metadata.MD) error
 var keyPattern = regexp.MustCompile("^[a-z0-9_.-]+$")
 
 func checkKey(k string) error {
+	if rpcmeta.Reserved(k) {
+		return fmt.Errorf("grpcclient: reserved metadata %q", k)
+	}
 	switch k {
-	case rpcidentity.Header, "authorization", "proxy-authorization", "cookie", "traceparent", "tracestate", "baggage", "content-type", "user-agent", "te":
+	case "traceparent", "tracestate", "baggage", "content-type", "user-agent", "te":
 		return fmt.Errorf("grpcclient: reserved metadata %q", k)
 	}
 	if !keyPattern.MatchString(k) || strings.HasPrefix(k, "grpc-") {
@@ -84,12 +87,6 @@ func (c *Client) encodeMetadata(ctx context.Context, opts []AppendOption) (strin
 			return "", err
 		}
 	}
-	if c.cfg.auth != nil {
-		md.Delete(actorheader.Name)
-		if actor := c.cfg.auth.ActorMetadata(ctx); actor != "" {
-			md.Set(actorheader.Name, actor)
-		}
-	}
 	// JSON encodes byte slices as base64, including non-UTF8 -bin values.
 	encoded := make(map[string][][]byte, len(md))
 	for key, values := range md {
@@ -124,16 +121,8 @@ func decodeMetadata(data string) (metadata.MD, error) {
 	return md, nil
 }
 
-func methodNames(method string) (protoreflect.FullName, protoreflect.Name, error) {
-	service, name, ok := strings.Cut(strings.TrimPrefix(method, "/"), "/")
-	if !ok || !strings.HasPrefix(method, "/") || !protoreflect.FullName(service).IsValid() || !protoreflect.Name(name).IsValid() {
-		return "", "", fmt.Errorf("grpcclient: invalid method %q", method)
-	}
-	return protoreflect.FullName(service), protoreflect.Name(name), nil
-}
-
 func prepareRequest(method string, req proto.Message, canDelegate bool) (proto.Message, string, error) {
-	info, ok := rpcidentity.Lookup(method)
+	info, ok := authz.LookupLinked(method)
 	if !ok {
 		return nil, "", fmt.Errorf("grpcclient: unknown method %q", method)
 	}
@@ -194,7 +183,7 @@ func (c *Client) Append(ctx context.Context, method string, req proto.Message, o
 		return id, err
 	}
 	headers := map[string]string{"grpc-metadata": md}
-	if info, ok := rpcidentity.Lookup(method); !ok {
+	if info, ok := authz.LookupLinked(method); !ok {
 		return id, errors.New("grpcclient: unknown method")
 	} else if info.RequireUser {
 		headers["grpc-task"] = "user"
@@ -223,10 +212,10 @@ func (rawCodec) Unmarshal([]byte, any) error { return nil }
 
 func (d delivery) Deliver(ctx context.Context, msg outbox.Message) error {
 	c := d.client
-	if _, _, err := methodNames(msg.Topic); err != nil {
+	if _, _, err := authz.SplitMethod(msg.Topic); err != nil {
 		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorPermanent, Code: "INVALID_METHOD", Err: err}
 	}
-	info, ok := rpcidentity.Lookup(msg.Topic)
+	info, ok := authz.LookupLinked(msg.Topic)
 	if !ok {
 		return &outbox.DeliveryError{Kind: outbox.DeliveryErrorInfrastructure, Code: "MISSING_DESCRIPTOR", Err: fmt.Errorf("grpcclient: link descriptor for %s", msg.Topic)}
 	}

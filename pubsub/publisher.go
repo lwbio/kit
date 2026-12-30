@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lwbio/kit/internal/actorheader"
+	"github.com/lwbio/kit/actor"
 	"github.com/lwbio/kit/outbox"
 	"github.com/lwbio/kit/pubsub/internal/protocol"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -364,7 +364,7 @@ func WithHeaders(headers amqp.Table) PublishOption {
 }
 
 // ActorHeader is reserved for publisher middleware and survives dead-letter replay.
-const ActorHeader = actorheader.Name
+const ActorHeader = actor.ActorHeader
 
 func validateHeaderNames(headers amqp.Table, middleware bool) error {
 	for key := range headers {

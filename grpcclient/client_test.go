@@ -56,7 +56,7 @@ func (s *inventory) ReserveStock(ctx context.Context, req *pb.ReserveStockReques
 		return nil, status.Error(codes.AlreadyExists, "already processed")
 	}
 	md, _ := metadata.FromIncomingContext(ctx)
-	if len(md.Get("authorization")) != 0 || len(md.Get("x-tenant")) != 2 || md.Get("x-tenant")[0] != "override" || len(md.Get("data-bin")) != 1 || md.Get("data-bin")[0] != "\xff\x00" || trace.SpanContextFromContext(ctx).TraceID() != s.traceID {
+	if len(md.Get("authorization")) != 0 || len(md.Get("order-tag")) != 2 || md.Get("order-tag")[0] != "override" || len(md.Get("data-bin")) != 1 || md.Get("data-bin")[0] != "\xff\x00" || trace.SpanContextFromContext(ctx).TraceID() != s.traceID {
 		return nil, status.Error(codes.InvalidArgument, "unexpected metadata or trace")
 	}
 	n := s.calls.Add(1)
@@ -120,14 +120,14 @@ func TestTransactionalRPC(t *testing.T) {
 	defer listener.Close()
 	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{42}, SpanID: trace.SpanID{1}, TraceFlags: trace.FlagsSampled})
 	ctx = trace.ContextWithSpanContext(ctx, sc)
-	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "secret", "x-tenant", "original", "data-bin", "\xff\x00"))
-	writer, err := grpcclient.New(grpcclient.WithDestinationName(id), grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx, outbox.WithWriteOnly()), grpcclient.WithForwardMetadata("x-tenant", "data-bin"))
+	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "secret", "order-tag", "original", "data-bin", "\xff\x00"))
+	writer, err := grpcclient.New(grpcclient.WithDestinationName(id), grpcclient.WithOutboxPolicy(inventoryPolicy{}), grpcclient.WithOutbox(tx, outbox.WithWriteOnly()), grpcclient.WithForwardMetadata("order-tag", "data-bin"))
 	check(err)
 	defer writer.Stop(ctx)
 	generated := pb.NewInventoryServiceOutboxClient(writer)
 	req := &pb.ReserveStockRequest{OrderId: id, SkuId: "ok", Quantity: 2}
 	appendRPC := func(ctx context.Context) (string, error) {
-		return generated.ReserveStock(ctx, req, grpcclient.WithMetadata(metadata.MD{"x-tenant": {"override", "second"}}))
+		return generated.ReserveStock(ctx, req, grpcclient.WithMetadata(metadata.MD{"order-tag": {"override", "second"}}))
 	}
 	if _, err := writer.Append(ctx, pb.ItemService_GetItem_FullMethodName, &pb.GetItemRequest{}); err == nil {
 		t.Fatal("unannotated method accepted")
